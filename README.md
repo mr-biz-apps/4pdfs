@@ -31,9 +31,9 @@ is plain Rust and builds and tests on any host.
 
 ## Licence
 
-Proposed: dual **MIT OR Apache-2.0**, at your option — see [LICENSE](LICENSE), which is
-marked as a proposal until the copyright holder confirms it. The app's name, icon and store
-graphics are not part of that grant. Third-party licences are in
+Dual **MIT OR Apache-2.0**, at your option — see [LICENSE](LICENSE), with the full texts in
+[LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE). The app's name, launcher icon
+and store graphics are not part of that grant. Third-party licences are in
 `android/app/src/main/res/raw/rust_licences.txt` (Rust) and on the app's *Open-source
 licences* page (Android).
 
@@ -88,7 +88,8 @@ All fixtures are synthetic; no real document is in this repository.
   copyable without embedding a real font.
 - Font size is the box height, `Tz` horizontal scaling makes the word span its box, and a space
   glyph is drawn between words on the same line so extraction separates them.
-- Files are written to a temp file beside the target, fsynced, then renamed into place.
+- Files are written to a `.tmp` file beside the target and renamed into place; if the rename
+  fails, the target is written directly. There is no explicit fsync.
 
 ## Android build
 
