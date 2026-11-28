@@ -1,0 +1,27 @@
+4PDFs
+Copyright (c) 2026 John Paul Bizeray
+
+Licensed under either of
+
+  * Apache License, Version 2.0 (LICENSE-APACHE or
+    https://www.apache.org/licenses/LICENSE-2.0)
+  * MIT license (LICENSE-MIT or https://opensource.org/licenses/MIT)
+
+at your option.
+
+This covers the source code in this repository. It does not cover:
+
+  * the "4PDFs" name, the launcher icon and the store graphics under graphics/
+    and play/, which identify the published app and are not licensed for use
+    by a fork;
+  * the third-party components the app is built from, which keep their own
+    licences. The Rust dependencies (the pdfcraft engine among them) are
+    listed with their licence texts in
+    android/app/src/main/res/raw/rust_licences.txt; the Android dependencies
+    are listed by the build and shown on the app's "Open-source licences"
+    page. Google's ML Kit libraries are proprietary and are used under the
+    ML Kit Terms of Service (https://developers.google.com/ml-kit/terms).
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this work by you, as defined in the Apache-2.0 licence, shall
+be dual licensed as above, without any additional terms or conditions.

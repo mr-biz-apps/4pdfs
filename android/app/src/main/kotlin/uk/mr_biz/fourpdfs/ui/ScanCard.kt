@@ -1,0 +1,146 @@
+package uk.mr_biz.fourpdfs.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import uk.mr_biz.fourpdfs.R
+import uk.mr_biz.fourpdfs.data.PageSize
+import uk.mr_biz.fourpdfs.data.ScanEntry
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val dateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+/** One scan: FAMILY-LOOK.md rule 5, each repeated entity in its own default card, padding 14 dp. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ScanCard(
+    entry: ScanEntry,
+    busy: Boolean,
+    onRename: (String, Boolean) -> Unit,
+    onExport: () -> Unit,
+    onDiscard: () -> Unit,
+    onRemoveOriginals: () -> Unit,
+    onSaveOriginals: () -> Unit,
+    onPageSize: (PageSize?) -> Unit = {},
+) {
+    var name by rememberSaveable(entry.id, entry.name) { mutableStateOf(entry.name) }
+    var pageMenu by remember { mutableStateOf(false) }
+    val pageLabels = pageChoices()
+    val menu = buildList {
+        add(MenuEntry(stringResource(R.string.action_export), !busy, onExport))
+        if (entry.hasOriginals) {
+            add(MenuEntry(stringResource(R.string.action_save_originals), !busy, onSaveOriginals))
+            add(MenuEntry(stringResource(R.string.action_remove_originals), !busy, onRemoveOriginals))
+        }
+        add(MenuEntry(stringResource(R.string.action_discard), !busy, onDiscard))
+    }
+    ContextMenuArea(entries = menu, modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(entry.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    dateFormat.format(Instant.ofEpochSecond(entry.createdSecs).atZone(ZoneId.systemDefault())),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                stringResource(
+                    if (entry.hasOriginals) R.string.card_details_with_originals else R.string.card_details,
+                    entry.pdfPages, entry.words, entry.pdfBytes / 1024, entry.builtWith,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (entry.preview.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text("${entry.preview}…", style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = name,
+                onValueChange = {
+                    name = it
+                    onRename(it, false)
+                },
+                label = { Text(stringResource(R.string.card_file_name)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    onRename(name, true)
+                    onExport()
+                }),
+                modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) onRename(name, true) },
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onExport, enabled = !busy) { Text(stringResource(R.string.action_export)) }
+                Box {
+                    val current = entry.pageSize?.let { p -> pageLabels.first { it.first == p }.second }
+                        ?: stringResource(R.string.page_follow_settings)
+                    TextButton(onClick = { pageMenu = true }, enabled = !busy) {
+                        Text(stringResource(R.string.card_page, current))
+                    }
+                    DropdownMenu(expanded = pageMenu, onDismissRequest = { pageMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.page_follow_settings)) },
+                            onClick = {
+                                pageMenu = false
+                                onPageSize(null)
+                            },
+                        )
+                        for ((size, label) in pageLabels) {
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                pageMenu = false
+                                onPageSize(size)
+                            })
+                        }
+                    }
+                }
+                TextButton(onClick = onDiscard, enabled = !busy) { Text(stringResource(R.string.action_discard)) }
+                if (entry.hasOriginals) {
+                    TextButton(onClick = onSaveOriginals, enabled = !busy) {
+                        Text(stringResource(R.string.action_save_originals))
+                    }
+                    TextButton(onClick = onRemoveOriginals, enabled = !busy) {
+                        Text(stringResource(R.string.action_remove_originals))
+                    }
+                }
+            }
+        }
+    }
+    }
+}

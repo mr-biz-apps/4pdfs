@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/scan-pdf", "crates/scan-jni"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+
+[workspace.dependencies]
+# pdfcraft is not published on crates.io; it is pinned to a commit, never a branch.
+pdfcraft-cos = { git = "https://github.com/storytold/pdfcraft", rev = "7437bde378f43856eada40af25b983812e615e8a" }
+pdfcraft-create = { git = "https://github.com/storytold/pdfcraft", rev = "7437bde378f43856eada40af25b983812e615e8a" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+thiserror = "=2.0.21"
+# Image pipeline (scan-pdf): decode, greyscale, resize and re-encode scans; G4 for bilevel.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+fax = "=0.3.0"
+# Android glue (scan-jni).
+android_logger = "=0.15.1"
+log = "=0.4.33"
+jni = "=0.22.4"
+
+# Dependencies (image codecs above all) stay optimised in dev builds; our crates do not.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

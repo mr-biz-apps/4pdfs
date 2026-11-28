@@ -1,0 +1,47 @@
+# 4PDFs — the Rust core's open-source attribution, for cargo-about.
+#
+# The Android dependencies are attributed by Google's oss-licences Gradle plugin, which reads the
+# APK's dependency graph (android/app/build.gradle.kts says how). It knows nothing about Cargo, and
+# libfourpdfs.so is half this app: 107 crates, pdfcraft among them. This file covers that half.
+#
+# Regenerate with android/scripts/generate-rust-licences.sh, which writes
+# android/app/src/main/res/raw/rust_licences.txt. That file is CHECKED IN on purpose: the Android
+# build does not have a Rust toolchain contract, and a licences page that depends on a working
+# `cargo about` at build time would be a page that silently empties.
+
+# Only what actually ships. The crate graph differs per target, and the host-only crates
+# (winapi-util, windows-sys, windows-link) are build-time conveniences that never reach a device.
+targets = [
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+]
+
+# Build-time and test-only crates are not distributed, so they are not attributed.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Every licence that may appear, in the order a dual-licensed crate's choice is resolved.
+# "MIT OR Apache-2.0" is the Rust ecosystem's norm; taking MIT first keeps the shortest
+# obligation, and both texts are reproduced anyway for the crates that offer only one.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "MPL-2.0",
+    "OFL-1.1",
+]
+
+# cargo-about cannot see a licence that is not declared in Cargo.toml or shipped as a file in the
+# crate. A workaround here says "trust this crate's licence from cargo-about's own built-in list
+# rather than from the crate", which means nobody read it. Every crate in this graph declares its
+# licence properly, so the list is empty, and anything added to it must be checked by hand and
+# said out loud rather than waved through.
+workarounds = []

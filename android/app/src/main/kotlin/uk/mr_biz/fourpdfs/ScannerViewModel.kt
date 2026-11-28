@@ -1,0 +1,671 @@
+package uk.mr_biz.fourpdfs
+
+import android.app.Application
+import android.net.Uri
+import android.os.Environment
+import android.os.Process
+import android.os.SystemClock
+import android.os.storage.StorageManager
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import uk.mr_biz.fourpdfs.data.FileStore
+import uk.mr_biz.fourpdfs.data.Folder
+import uk.mr_biz.fourpdfs.data.Library
+import uk.mr_biz.fourpdfs.data.LibraryLocation
+import uk.mr_biz.fourpdfs.data.OriginalsPolicy
+import uk.mr_biz.fourpdfs.data.PageSize
+import uk.mr_biz.fourpdfs.data.SafStoreAdapter
+import uk.mr_biz.fourpdfs.data.ScanEntry
+import uk.mr_biz.fourpdfs.data.Settings
+import uk.mr_biz.fourpdfs.data.Store
+import uk.mr_biz.fourpdfs.data.capturePath
+import uk.mr_biz.fourpdfs.data.normaliseName
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
+
+/** The two pages of the home screen. */
+enum class HomePage { Scan, Library }
+
+/** What the next folder picked by the user is for. */
+sealed class FolderPurpose {
+    object Library : FolderPurpose()
+    object RawFolder : FolderPurpose()
+    data class SaveOriginals(val id: String) : FolderPurpose()
+}
+
+/**
+ * Application state that outlives the activity (phone <-> DeX recreates it): settings, the
+ * scan library and the status line. Library work runs on one thread; Compose state is only
+ * written on the main thread.
+ */
+class ScannerViewModel(app: Application) : AndroidViewModel(app) {
+
+    companion object {
+        private const val TAG = "ScannerViewModel"
+    }
+
+    private val filesDir: File = app.filesDir
+    private val cacheDir: File = app.cacheDir
+    private val settingsFile = File(filesDir, "settings.json")
+    private val libraryThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
+    var settings by mutableStateOf(Settings.load(settingsFile))
+        private set
+    var entries by mutableStateOf<List<ScanEntry>>(emptyList())
+        private set
+    var status by mutableStateOf("")
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var showSettings by mutableStateOf(false)
+
+    /** The open-source licences screen, opened from Settings → About and closed back to it. */
+    var showLicences by mutableStateOf(false)
+
+    /** The home page shown: the output choices with Scan (the app opens on it) or the library. */
+    var homePage by mutableStateOf(HomePage.Scan)
+    /** Where the library is right now (may differ from the setting when it fell back). */
+    var libraryLabel by mutableStateOf("")
+        private set
+
+    /** Removable volumes the app has a private folder on, refreshed when Settings opens. */
+    var volumes by mutableStateOf<List<LibraryLocation.Volume>>(emptyList())
+        private set
+    var pendingFolder: FolderPurpose? = null
+        private set
+
+    private var library: Library? = null
+    private var exportingId: String? = null
+
+    init {
+        viewModelScope.launch(libraryThread) { openLibrary() }
+    }
+
+    private fun str(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
+
+    private fun makeStore(location: LibraryLocation): Store = when (location) {
+        LibraryLocation.Internal -> FileStore(File(filesDir, "scans"), str(R.string.location_internal))
+        is LibraryLocation.Volume -> {
+            check(File(location.path).isDirectory) { str(R.string.status_volume_absent, location.label) }
+            FileStore(File(location.path, "scans"), location.label)
+        }
+        is LibraryLocation.Picked ->
+            SafStoreAdapter(getApplication<Application>().contentResolver, location.folder.uri, location.label)
+    }
+
+    /** Library thread. Opens the configured location, falling back to internal with a message. */
+    private suspend fun openLibrary() {
+        val location = settings.library
+        var message: String? = null
+        val lib = try {
+            Library(makeStore(location)).open()
+        } catch (e: Exception) {
+            Log.w(TAG, "library at ${location.label}: ${e.message}")
+            if (location != LibraryLocation.Internal) {
+                message = str(R.string.status_library_fallback, location.label, e.message ?: "")
+            }
+            Library(makeStore(LibraryLocation.Internal)).open()
+        }
+        library = lib
+        withContext(Dispatchers.Main) {
+            entries = lib.entries.toList()
+            libraryLabel = lib.store.label
+            status = message ?: if (lib.entries.isEmpty()) str(R.string.status_ready)
+            else str(R.string.status_library_count, lib.entries.size)
+        }
+    }
+
+    private suspend fun publish(lib: Library, newStatus: String? = null, busyNow: Boolean = false) {
+        val list = lib.entries.toList()
+        withContext(Dispatchers.Main) {
+            entries = list
+            busy = busyNow
+            if (newStatus != null) status = newStatus
+        }
+    }
+
+    // ---- storage -------------------------------------------------------------------------
+
+    /** Mounted removable volumes (SD card, USB drive); the built-in one is left out. */
+    fun refreshVolumes() {
+        val app = getApplication<Application>()
+        val found = ArrayList<LibraryLocation.Volume>()
+        try {
+            val manager = app.getSystemService(StorageManager::class.java)
+            for (dir in app.getExternalFilesDirs(null)) {
+                if (dir == null) continue
+                if (Environment.getExternalStorageState(dir) != Environment.MEDIA_MOUNTED) continue
+                val volume = manager?.getStorageVolume(dir) ?: continue
+                if (volume.isPrimary || !volume.isRemovable) continue
+                found.add(LibraryLocation.Volume(dir.absolutePath, volume.getDescription(app) ?: str(R.string.location_removable)))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "storage volumes", e)
+        }
+        volumes = found
+    }
+
+    /** The activity is about to open the folder picker for [purpose]. */
+    fun folderRequested(purpose: FolderPurpose) {
+        pendingFolder = purpose
+        busy = true
+        status = str(R.string.status_choose_folder)
+    }
+
+    /** The picker closed; [folder] is null when the user cancelled. */
+    fun folderChosen(folder: Folder?) {
+        val purpose = pendingFolder
+        pendingFolder = null
+        busy = false
+        if (folder == null) {
+            status = str(R.string.status_no_folder)
+            return
+        }
+        when (purpose) {
+            FolderPurpose.Library -> moveLibrary(LibraryLocation.Picked(folder))
+            FolderPurpose.RawFolder -> {
+                updateSettings { it.copy(rawFolder = folder) }
+                status = str(R.string.status_raw_folder_set, folder.label)
+            }
+            is FolderPurpose.SaveOriginals -> saveOriginals(purpose.id, folder)
+            null -> Log.w(TAG, "folder result without a request")
+        }
+    }
+
+    /**
+     * Move the library to [location]: every file is copied, read back and compared, and only
+     * then removed from the old place. The setting changes once the move succeeded.
+     */
+    fun moveLibrary(location: LibraryLocation) {
+        if (busy || location == settings.library) return
+        busy = true
+        status = str(R.string.status_moving_library, location.label)
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            try {
+                val target = makeStore(location)
+                val moved = lib.moveTo(target)
+                withContext(Dispatchers.Main) { updateSettings { it.copy(library = location) } }
+                openLibrary()
+                withContext(Dispatchers.Main) {
+                    busy = false
+                    status = str(R.string.status_moved_library, moved, location.label)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "library move failed", e)
+                lib.open()
+                publish(lib, str(R.string.status_move_failed, e.message ?: ""))
+            }
+        }
+    }
+
+    /**
+     * Library thread. Copy the [count] captures stored under [id], one at a time, and
+     * [ocrJson] to a picked folder as `<stem>/page-N.jpg` and `<stem>/ocr.json`. Returns the
+     * status line to show.
+     */
+    private fun copyCaptures(lib: Library, folder: Folder, id: String, count: Int, ocrJson: String, stem: String, what: String): String =
+        try {
+            val target = SafStoreAdapter(getApplication<Application>().contentResolver, folder.uri, folder.label)
+            for (i in 0 until count) target.write("$stem/page-$i.jpg", lib.store.read(capturePath(id, i)))
+            target.write("$stem/ocr.json", ocrJson.toByteArray(Charsets.UTF_8))
+            str(R.string.status_copied_to_folder, what, count + 1, folder.label)
+        } catch (e: Exception) {
+            Log.w(TAG, "copy to ${folder.label} failed", e)
+            str(R.string.status_copy_failed, folder.label, e.message ?: "")
+        }
+
+    /** Copy one scan's originals, as captured, to a folder under a directory named after it. */
+    fun saveOriginals(id: String, folder: Folder) {
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            val entry = lib.get(id) ?: return@launch
+            val ocrJson = if (entry.hasOriginals) {
+                try {
+                    String(lib.store.read("$id/ocr.json"), Charsets.UTF_8)
+                } catch (e: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            val result = if (ocrJson == null) {
+                str(R.string.status_no_originals)
+            } else {
+                val stem = entry.name.removeSuffix(".pdf").removeSuffix(".PDF").ifEmpty { entry.id }
+                copyCaptures(lib, folder, id, entry.captures, ocrJson, stem, entry.name)
+            }
+            withContext(Dispatchers.Main) { status = result }
+        }
+    }
+
+    // ---- settings ------------------------------------------------------------------------
+
+    fun updateSettings(change: (Settings) -> Settings) {
+        val updated = change(settings)
+        if (updated == settings) return
+        settings = updated
+        viewModelScope.launch(Dispatchers.IO) { updated.save(settingsFile) }
+    }
+
+    // ---- scanning ------------------------------------------------------------------------
+
+    /** Whether the scan in progress is read by OCR: the choice in force when Scan was pressed. */
+    var scanOcr = true
+        private set
+
+    fun scanStarted() {
+        scanOcr = settings.ocr
+        busy = true
+        status = str(R.string.status_scanning)
+    }
+
+    fun scanCancelled(message: String? = null) {
+        busy = false
+        status = message ?: str(R.string.status_scan_cancelled)
+    }
+
+    /**
+     * The scanner's pages, [sources] in order, become a scan. Each page is read and written
+     * into the library under the new scan's id on its own, and its copy in the cache
+     * deleted, so a long scan is never held in memory whole; OCR then reads them back one at
+     * a time. If anything after that fails, the captures stay stored under the id.
+     */
+    fun storeCaptured(sources: List<Uri>, ocr: Boolean) {
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            try {
+                val (entry, rawStatus) = captureStreamed(lib, sources, ocr)
+                publish(lib, str(R.string.status_scanned, entry.pdfPages, entry.words, entry.pdfBytes / 1024))
+                rawStatus?.let { withContext(Dispatchers.Main) { status = it } }
+            } catch (e: Throwable) {
+                Log.e(TAG, "store scan failed", e)
+                publish(lib, str(R.string.status_build_failed, e.message ?: e.toString()))
+            }
+        }
+    }
+
+    /** The dummy scan (`--ez dummy_scan true`): pages and OCR already in hand. Any thread. */
+    fun storeScan(pages: List<ByteArray>, ocrJson: String) {
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            try {
+                val now = System.currentTimeMillis() / 1000
+                val id = lib.newId(now)
+                pages.forEachIndexed { i, page -> lib.store.write(capturePath(id, i), page) }
+                val (entry, rawStatus) = finishStored(lib, id, pages.size, ocrJson, now)
+                publish(lib, str(R.string.status_scanned, entry.pdfPages, entry.words, entry.pdfBytes / 1024))
+                rawStatus?.let { withContext(Dispatchers.Main) { status = it } }
+            } catch (e: Throwable) {
+                Log.e(TAG, "store scan failed", e)
+                publish(lib, str(R.string.status_build_failed, e.message ?: e.toString()))
+            }
+        }
+    }
+
+    /**
+     * Library thread. Stream [sources] into the library under a new id, run OCR over the
+     * stored pages, then [finishStored]. [stage] hears each step (the bench logs them).
+     */
+    private fun captureStreamed(
+        lib: Library,
+        sources: List<Uri>,
+        ocr: Boolean,
+        stage: ((String, String) -> Unit)? = null,
+    ): Pair<ScanEntry, String?> {
+        val resolver = getApplication<Application>().contentResolver
+        val now = System.currentTimeMillis() / 1000
+        val id = lib.newId(now)
+        stage?.invoke("id", id)
+        sources.forEachIndexed { i, uri ->
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("cannot open $uri")
+            lib.store.write(capturePath(id, i), bytes)
+            // The scanner's copies live in the app cache; drop each once stored.
+            uri.path?.let { File(it).delete() }
+            stage?.invoke("page", "$i")
+        }
+        stage?.invoke("stored", "${sources.size}")
+        val ocrJson = DocumentScanner.ocr(sources.size, { lib.store.read(capturePath(id, it)) }, ocr)
+        stage?.invoke("ocr", "")
+        return finishStored(lib, id, sources.size, ocrJson, now)
+    }
+
+    /**
+     * Library thread. Build the PDF of the [count] captures stored under [id] and add the
+     * scan; the raw-capture folder, when set, gets its copy before the captures may go.
+     * The engine takes every page at once, so here they are loaded together. Returns the
+     * entry and the raw copy's status line. [stageNs], when given, gets the build and store
+     * times.
+     */
+    private fun finishStored(
+        lib: Library,
+        id: String,
+        count: Int,
+        ocrJson: String,
+        nowSecs: Long,
+        stageNs: LongArray? = null,
+    ): Pair<ScanEntry, String?> {
+        var t = SystemClock.elapsedRealtimeNanos()
+        val options = settings.optionsJson(title = id, created = Settings.pdfDate(nowSecs))
+        val description = JSONObject(ScanPdf.describe(count, ocrJson, options))
+        val pdf = ScanPdf.buildPdf(Array(count) { lib.store.read(capturePath(id, it)) }, ocrJson, options)
+        stageNs?.set(0, SystemClock.elapsedRealtimeNanos() - t)
+        t = SystemClock.elapsedRealtimeNanos()
+        val rawStatus = settings.rawFolder?.let { copyCaptures(lib, it, id, count, ocrJson, id, id) }
+        val entry = lib.addStored(
+            id, count, ocrJson, pdf,
+            pdfPages = description.getInt("pdf_pages"),
+            words = description.getInt("words"),
+            preview = description.getString("preview"),
+            builtWith = settings.outputLabel(),
+            keepOriginals = settings.originals != OriginalsPolicy.Never,
+            nowSecs = nowSecs,
+        )
+        stageNs?.set(1, SystemClock.elapsedRealtimeNanos() - t)
+        return entry to rawStatus
+    }
+
+    /** Library thread. The bench's in-memory path: [pages] stored, then [finishStored]. */
+    private fun buildAndStore(lib: Library, pages: List<ByteArray>, ocrJson: String, stageNs: LongArray? = null): ScanEntry {
+        val now = System.currentTimeMillis() / 1000
+        val id = lib.newId(now)
+        pages.forEachIndexed { i, page -> lib.store.write(capturePath(id, i), page) }
+        return finishStored(lib, id, pages.size, ocrJson, now, stageNs).first
+    }
+
+    /**
+     * The timing bench (debug builds, `--ez bench_scan true`): [pages] go through the real
+     * path from capture to stored scan (OCR when on, the engine, the library) [runs] times
+     * for each page count and each OCR setting, alternating on and off. Each run's scan is
+     * removed again. One line per run on the `ScanBench` log tag. Start it in a fresh
+     * process: its first line, `cold`, is the first recognise call, which loads the model.
+     */
+    fun runBench(pages: List<ByteArray>, pageCounts: List<Int>, runs: Int) {
+        if (busy) return
+        busy = true
+        status = str(R.string.status_scanning)
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            fun once(count: Int, ocr: Boolean, label: String) {
+                val captures = List(count) { pages[it % pages.size] }
+                val timing = DocumentScanner.Timing()
+                val stage = LongArray(2)
+                val cpu0 = Process.getElapsedCpuTime()
+                val t0 = SystemClock.elapsedRealtimeNanos()
+                val scan = DocumentScanner.read(captures, ocr, timing)
+                val tRead = SystemClock.elapsedRealtimeNanos() - t0
+                val entry = buildAndStore(lib, scan.pages, scan.ocrJson, stage)
+                val total = SystemClock.elapsedRealtimeNanos() - t0
+                val cpu = Process.getElapsedCpuTime() - cpu0
+                lib.remove(entry.id)
+                val ms = { ns: Long -> "%.1f".format(ns / 1e6) }
+                Log.i(
+                    "ScanBench",
+                    "$label pages=$count ocr=$ocr total_ms=${ms(total)} read_ms=${ms(tRead)} " +
+                        "client_ms=${ms(timing.clientNs)} decode_ms=${ms(timing.decodeNs.sum())} " +
+                        "recognise_ms=${ms(timing.recogniseNs.sum())} recognise_cpu_ms=${timing.recogniseCpuMs} " +
+                        "build_ms=${ms(stage[0])} store_ms=${ms(stage[1])} cpu_ms=$cpu " +
+                        "words=${entry.words} pdf_bytes=${entry.pdfBytes}",
+                )
+            }
+            try {
+                // The first recognise in a process loads the model: measured once, apart.
+                once(1, true, "cold")
+                once(1, false, "warmup")
+                for (count in pageCounts) {
+                    // Alternate which setting goes first, so neither always follows the other.
+                    repeat(runs) { i ->
+                        val first = i % 2 == 0
+                        once(count, first, "run")
+                        once(count, !first, "run")
+                    }
+                }
+                Log.i("ScanBench", "done")
+                publish(lib, str(R.string.status_ready))
+            } catch (e: Exception) {
+                Log.e("ScanBench", "bench failed", e)
+                publish(lib, str(R.string.status_build_failed, e.message ?: ""))
+            }
+        }
+    }
+
+    /**
+     * Bench, `ceiling` mode: [count] distinct captures (copies, as the scanner delivers
+     * separate files) built into one scan with OCR off, as a scan is today: all pages in
+     * memory, copied to the engine, the PDF returned whole. Logs the heap limit and the
+     * outcome; a native allocation failure ends the process instead, which the log shows.
+     */
+    fun benchCeiling(pages: List<ByteArray>, count: Int) {
+        busy = true
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            val rt = Runtime.getRuntime()
+            Log.i("ScanBench", "ceiling start pages=$count heap_max_mb=${rt.maxMemory() shr 20} capture_bytes=${pages.sumOf { it.size } / pages.size}")
+            try {
+                val captures = List(count) { pages[it % pages.size].copyOf() }
+                val t0 = SystemClock.elapsedRealtimeNanos()
+                val scan = DocumentScanner.read(captures, false)
+                val entry = buildAndStore(lib, scan.pages, scan.ocrJson)
+                val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000
+                Log.i(
+                    "ScanBench",
+                    "ceiling ok pages=$count total_ms=$ms pdf_bytes=${entry.pdfBytes} heap_used_mb=${(rt.totalMemory() - rt.freeMemory()) shr 20} " +
+                        "native_mb=${android.os.Debug.getNativeHeapAllocatedSize() shr 20}",
+                )
+                lib.remove(entry.id)
+                publish(lib, str(R.string.status_ready))
+            } catch (e: Throwable) {
+                Log.e("ScanBench", "ceiling failed pages=$count: $e")
+                publish(lib, str(R.string.status_build_failed, e.toString()))
+            }
+        }
+    }
+
+    /**
+     * Bench, `stream` mode: [count] separate capture files in the cache, as the scanner leaves
+     * them, through the real [captureStreamed] (OCR as [ocr]). Logs the Java heap in use after
+     * each stage and its peak while storing; on failure, the stage reached and whether the
+     * captures are still stored. The bench removes its scan or captures afterwards.
+     */
+    fun benchStreamCeiling(pages: List<ByteArray>, count: Int, ocr: Boolean) {
+        busy = true
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            val rt = Runtime.getRuntime()
+            val usedMb = { (rt.totalMemory() - rt.freeMemory()) shr 20 }
+            val src = File(cacheDir, "bench-src").apply { mkdirs() }
+            var id = ""
+            var reached = "start"
+            var peak = 0L
+            val t0 = SystemClock.elapsedRealtimeNanos()
+            try {
+                val sources = (0 until count).map { i ->
+                    File(src, "page-$i.jpg").apply { writeBytes(pages[i % pages.size]) }.let { Uri.fromFile(it) }
+                }
+                Log.i("ScanBench", "stream start pages=$count ocr=$ocr heap_max_mb=${rt.maxMemory() shr 20} used_mb=${usedMb()}")
+                val (entry, _) = captureStreamed(lib, sources, ocr) { what, detail ->
+                    reached = what
+                    when (what) {
+                        "id" -> id = detail
+                        "page" -> peak = maxOf(peak, usedMb())
+                        else -> Log.i("ScanBench", "stream $what at_ms=${(SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000} used_mb=${usedMb()} peak_while_storing_mb=$peak")
+                    }
+                }
+                Log.i(
+                    "ScanBench",
+                    "stream ok pages=$count total_ms=${(SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000} pdf_bytes=${entry.pdfBytes} " +
+                        "used_mb=${usedMb()} native_mb=${android.os.Debug.getNativeHeapAllocatedSize() shr 20}",
+                )
+                lib.remove(entry.id)
+                publish(lib, str(R.string.status_ready))
+            } catch (e: Throwable) {
+                val kept = id.isNotEmpty() && (0 until count).all { lib.store.exists(capturePath(id, it)) }
+                Log.e("ScanBench", "stream failed pages=$count after=$reached captures_still_stored=$kept peak_while_storing_mb=$peak: $e")
+                if (id.isNotEmpty()) lib.store.remove(id)
+                publish(lib, str(R.string.status_build_failed, e.toString()))
+            } finally {
+                src.deleteRecursively()
+            }
+        }
+    }
+
+    /**
+     * Bench, `defer` mode: capture to stored as a deferred scan would be, the captures
+     * written to the library's store and nothing else, [runs] times for each page count.
+     * Then `identity`: the same captures built at once, and built again after a round trip
+     * through the store, same settings, title and date; OCR data and PDF compared byte for
+     * byte, with OCR on and off.
+     */
+    fun benchDeferAndIdentity(pages: List<ByteArray>, pageCounts: List<Int>, runs: Int) {
+        busy = true
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            try {
+                for (count in pageCounts) {
+                    repeat(runs) {
+                        val captures = List(count) { pages[it % pages.size].copyOf() }
+                        val t0 = SystemClock.elapsedRealtimeNanos()
+                        captures.forEachIndexed { i, c -> lib.store.write("bench-defer/page-$i.jpg", c) }
+                        val ns = SystemClock.elapsedRealtimeNanos() - t0
+                        lib.store.remove("bench-defer")
+                        Log.i("ScanBench", "defer pages=$count total_ms=${"%.1f".format(ns / 1e6)} bytes=${captures.sumOf { it.size }}")
+                    }
+                }
+                val options = settings.optionsJson(title = "identity", created = Settings.pdfDate(1_792_000_000))
+                for (ocr in listOf(true, false)) {
+                    val captures = List(pages.size) { pages[it].copyOf() }
+                    val now = DocumentScanner.read(captures, ocr)
+                    val pdfNow = ScanPdf.buildPdf(now.pages.toTypedArray(), now.ocrJson, options)
+                    captures.forEachIndexed { i, c -> lib.store.write("bench-identity/page-$i.jpg", c) }
+                    val back = captures.indices.map { lib.store.read("bench-identity/page-$it.jpg") }
+                    lib.store.remove("bench-identity")
+                    val later = DocumentScanner.read(back, ocr)
+                    val pdfLater = ScanPdf.buildPdf(later.pages.toTypedArray(), later.ocrJson, options)
+                    val md5 = { b: ByteArray -> java.security.MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it) } }
+                    Log.i(
+                        "ScanBench",
+                        "identity ocr=$ocr pages=${captures.size} captures_equal=${captures.indices.all { captures[it].contentEquals(back[it]) }} " +
+                            "ocr_equal=${now.ocrJson == later.ocrJson} pdf_equal=${pdfNow.contentEquals(pdfLater)} " +
+                            "pdf_md5_now=${md5(pdfNow)} pdf_md5_later=${md5(pdfLater)} pdf_bytes=${pdfNow.size}",
+                    )
+                }
+                Log.i("ScanBench", "done")
+                publish(lib, str(R.string.status_ready))
+            } catch (e: Throwable) {
+                Log.e("ScanBench", "defer/identity failed: $e")
+                publish(lib, str(R.string.status_build_failed, e.toString()))
+            }
+        }
+    }
+
+    // ---- export --------------------------------------------------------------------------
+
+    /**
+     * Rebuild the PDF from its originals when the output settings changed, copy it to the
+     * cache, and hand the file and its name to [launch] on the main thread.
+     */
+    fun prepareExport(id: String, launch: (File, String) -> Unit) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            try {
+                var entry = lib.get(id) ?: error("unknown scan")
+                val forScan = settings.forScan(entry.pageSize)
+                val label = forScan.outputLabel()
+                if (entry.builtWith != label) {
+                    val originals = lib.originals(id)
+                    if (originals != null) {
+                        val (pages, ocrJson) = originals
+                        val options = forScan.optionsJson(
+                            title = entry.name.removeSuffix(".pdf").removeSuffix(".PDF"),
+                            created = Settings.pdfDate(entry.createdSecs),
+                        )
+                        val pages2 = JSONObject(ScanPdf.describe(pages.size, ocrJson, options)).getInt("pdf_pages")
+                        val pdf = ScanPdf.buildPdf(pages.toTypedArray(), ocrJson, options)
+                        entry = lib.replacePdf(id, pdf, pages2, label)
+                    }
+                }
+                val name = normaliseName(entry.name)
+                if (name != entry.name) {
+                    entry = entry.copy(name = name)
+                    lib.update(entry)
+                }
+                val file = File(cacheDir, "export-${entry.id}.pdf")
+                file.writeBytes(lib.pdf(id))
+                exportingId = id
+                publish(lib, str(R.string.status_choose_destination), busyNow = true)
+                withContext(Dispatchers.Main) { launch(file, name) }
+            } catch (e: Exception) {
+                Log.e(TAG, "prepare export failed", e)
+                publish(lib, str(R.string.status_export_failed, e.message ?: ""))
+            }
+        }
+    }
+
+    fun exportFinished(success: Boolean, message: String) {
+        val id = exportingId
+        exportingId = null
+        busy = false
+        status = message
+        if (success && id != null && settings.originals == OriginalsPolicy.UntilExport) {
+            removeOriginals(id)
+        }
+    }
+
+    // ---- per-scan actions ----------------------------------------------------------------
+
+    fun rename(id: String, name: String, settle: Boolean) {
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            val entry = lib.get(id) ?: return@launch
+            val newName = if (settle) normaliseName(name) else name
+            if (newName != entry.name) {
+                lib.update(entry.copy(name = newName))
+                publish(lib, busyNow = busy)
+            }
+        }
+    }
+
+    /** This scan's own page size (null follows Settings); a kept scan rebuilds at export. */
+    fun setPageSize(id: String, pageSize: PageSize?) {
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            val entry = lib.get(id) ?: return@launch
+            if (entry.pageSize != pageSize) {
+                lib.update(entry.copy(pageSize = pageSize))
+                publish(lib, busyNow = busy)
+            }
+        }
+    }
+
+    fun discard(id: String) {
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            lib.remove(id)
+            publish(lib, str(R.string.status_discarded))
+        }
+    }
+
+    fun removeOriginals(id: String) {
+        viewModelScope.launch(libraryThread) {
+            val lib = library ?: return@launch
+            try {
+                lib.removeOriginals(id)
+                publish(lib, busyNow = busy)
+            } catch (e: Exception) {
+                Log.w(TAG, "remove originals failed", e)
+            }
+        }
+    }
+}

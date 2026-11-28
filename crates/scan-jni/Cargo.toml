@@ -1,0 +1,23 @@
+[package]
+name = "scan-jni"
+description = "JNI facade over scan-pdf for the 4PDFs Android app (libfourpdfs.so)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# `cdylib` is what Android loads (libfourpdfs.so); `lib` lets the host build and test the
+# option mapping and the describe/build helpers.
+name = "fourpdfs"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+scan-pdf = { path = "../scan-pdf" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { workspace = true }
+android_logger = { workspace = true }

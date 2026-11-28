@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- FAMILY-LOOK.md rule 2: the window ground follows the dynamic surface, never a pinned
+         literal. API 31-33 use the neutral tonal palette; values-v34 overrides with the
+         platform's surface colours. Platform resources only, no Material Components. -->
+    <style name="Theme.FourPdfs" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/system_neutral1_10</item>
+    </style>
+</resources>

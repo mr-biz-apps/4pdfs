@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- No network permissions: all processing stays on the device. ML Kit pulls in Google's
+         telemetry transport (com.google.android.datatransport), whose manifest adds INTERNET
+         and ACCESS_NETWORK_STATE; the merger rules below strip them again, and the build's
+         checkForbiddenPermissions task fails if anything adds them back. -->
+    <uses-permission
+        android:name="android.permission.INTERNET"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+    <!-- ML Kit's scanner delegate activity asks for portrait, which Play reads as a required
+         portrait screen and would hide 4PDFs from landscape-only devices (Chromebooks, some
+         tablets and DeX setups). The scanner works in either orientation. -->
+    <uses-feature
+        android:name="android.hardware.screen.portrait"
+        android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:resizeableActivity="true"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.FourPdfs">
+
+        <!-- Samsung DeX: keep the process and density when moving between displays. -->
+        <meta-data
+            android:name="com.samsung.android.keepalive.density"
+            android:value="true" />
+        <meta-data
+            android:name="com.samsung.android.multidisplay.keep_process_alive"
+            android:value="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!--
+              `fourpdfs://open|scan|export-latest|library|settings` — a verb as an address, so
+              4Zones can offer each on its Links page and the user can bind a key of their own
+              choosing. The host table is AppShortcuts.hosts and those names are FIXED: a key is
+              stored against the address.
+
+              THE BROWSER CATEGORY IS OMITTED ON PURPOSE, so a web page cannot resolve this at
+              all; an app that knows the address still fires it explicitly, which is how 4Zones
+              does it. The reason, and the family incident behind it, are in the KDoc on
+              AppShortcuts.actionForHost. `checkNoBrowsableTrigger` enforces it structurally —
+              and the word itself is kept out of this comment, because the merger copies comments
+              into the merged manifest where they would defeat a search for the real thing.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="fourpdfs" />
+            </intent-filter>
+        </activity>
+
+        <!-- Launchers and gesture apps ask which verb to pin (4Dictate's GestureShortcuts shape). -->
+        <activity
+            android:name=".ShortcutPickerActivity"
+            android:exported="true"
+            android:label="@string/shortcut_picker_title">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

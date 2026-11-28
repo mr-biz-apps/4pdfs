@@ -1,0 +1,21 @@
+[package]
+name = "scan-pdf"
+description = "Searchable PDF generation: scanned JPEG pages plus an invisible OCR text layer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+pdfcraft-cos = { workspace = true }
+pdfcraft-create = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+image = { workspace = true }
+fax = { workspace = true }
+
+[dev-dependencies]

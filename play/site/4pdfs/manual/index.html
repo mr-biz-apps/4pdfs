@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>4PDFs User Manual</title>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --card-bg: #1e293b;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent: #38bdf8;
+            --border: #334155;
+        }
+        @media (prefers-color-scheme: light) {
+            :root {
+                --bg-color: #f8fafc;
+                --card-bg: #ffffff;
+                --text-main: #0f172a;
+                --text-muted: #475569;
+                --accent: #0284c7;
+                --border: #e2e8f0;
+            }
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            margin: 0;
+            padding: 24px 16px;
+            line-height: 1.6;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background-color: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 32px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+        h1 {
+            font-size: 1.85rem;
+            margin-top: 0;
+            color: var(--text-main);
+            border-bottom: 2px solid var(--border);
+            padding-bottom: 12px;
+        }
+        h2 {
+            font-size: 1.35rem;
+            margin-top: 28px;
+            color: var(--accent);
+        }
+        h3 {
+            font-size: 1.1rem;
+            margin-top: 20px;
+        }
+        p, li, td, th {
+            font-size: 1rem;
+            color: var(--text-main);
+        }
+        ul {
+            padding-left: 24px;
+        }
+        li {
+            margin-bottom: 8px;
+        }
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 12px 0;
+        }
+        th, td {
+            text-align: left;
+            padding: 8px;
+            border-bottom: 1px solid var(--border);
+            vertical-align: top;
+        }
+        .meta {
+            font-size: 0.9rem;
+            color: var(--text-muted);
+            margin-bottom: 24px;
+        }
+        .card {
+            background-color: rgba(56, 189, 248, 0.05);
+            border-left: 4px solid var(--accent);
+            padding: 16px;
+            border-radius: 4px;
+            margin: 20px 0;
+        }
+        a { color: var(--accent); }
+        footer {
+            margin-top: 40px;
+            padding-top: 20px;
+            border-top: 1px solid var(--border);
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            text-align: center;
+        }
+        @media (max-width: 600px) {
+            .container { padding: 20px; }
+            table, thead, tbody, tr, th, td { font-size: 0.9rem; }
+        }
+            table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; font-size: 0.95rem; }
+        th, td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+        th { color: var(--text-muted); font-weight: 600; }
+        code, kbd { background: var(--bg-color); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font-size: 0.9em; }
+        nav ol { columns: 2; padding-left: 20px; }
+        @media (max-width: 600px) { nav ol { columns: 1; } .container { padding: 20px; } }
+        .note { color: var(--text-muted); font-size: 0.92rem; }
+        .new { text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
+        .gap, .gap-inline { border: 1px dashed var(--accent); border-radius: 4px; color: var(--text-muted); }
+        .gap { padding: 10px 12px; }
+        figure { margin: 16px 0; }
+        figure img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
+        figcaption { color: var(--text-muted); font-size: 0.92rem; margin-top: 6px; }
+        .gap-inline { padding: 0 4px; }
+    </style>
+</head>
+<body>
+<div class="container">
+<h1>4PDFs User Manual</h1>
+<p class="note">For 4PDFs 0.3.0, October 2026. DRAFT for the owner. <span class="new">Dotted underline</span>: words that are not already the app's own. <em>Italics</em>: what the app shows on screen.</p>
+
+<p><span class="new">4PDFs turns paper into PDFs you can search and copy text from. You scan a page, and the PDF
+keeps the picture exactly as you see it with the words underneath it, so your PDF reader can find
+them.</span> <span class="new">The words are read on your own device.</span></p>
+
+<nav><ol>
+<li><a href="#start">In short</a></li>
+<li><a href="#scan">Scanning</a></li>
+<li><a href="#choices">Before you scan: the output choices</a></li>
+<li><a href="#originals">Originals</a></li>
+<li><a href="#library">The library</a></li>
+<li><a href="#card">What you can do with a scan</a></li>
+<li><a href="#settings">Settings</a></li>
+<li><a href="#dex">On DeX and with a keyboard</a></li>
+<li><a href="#shortcuts">Launcher shortcuts</a></li>
+<li><a href="#messages">Messages</a></li>
+<li><a href="#privacy">Privacy</a></li>
+</ol></nav>
+
+<h2 id="start">1. In short</h2>
+<ol>
+<li><span class="new">Press</span> <strong>Scan</strong> <span class="new">at the top of the Scan tab and capture your pages.</span></li>
+<li><span class="new">The scan appears on the</span> <strong>Library</strong> <span class="new">tab as a card.</span></li>
+<li><span class="new">Give it a</span> <strong>File name</strong> <span class="new">and press</span> <strong>Export PDF</strong> <span class="new">to save it wherever you like.</span></li>
+</ol>
+<p><span class="new">You do not have to change anything first. Out of the box a scan is greyscale at 200 dpi on A4,
+with the words read, which suits most letters and bills.</span></p>
+
+<h2 id="scan">2. Scanning</h2>
+<p><span class="new">4PDFs opens on two tabs,</span> <strong>Scan</strong> <span class="new">and</span> <strong>Library</strong><span class="new">.
+The</span> <strong>Scan</strong> <span class="new">button is at the top of the Scan tab, with the output choices (section 3) beneath it.</span></p>
+<p><span class="new">Pressing it hands you to Google's document scanner, which shows you the camera, finds the edges of
+the page, straightens it, and lets you crop it, rotate it, clean it up and add more pages. What you
+keep comes back to 4PDFs; what you discard never does.</span></p>
+<p><span class="new">You can also scan a photograph you already have. The scanner has its own gallery button, and a
+picture chosen there is straightened and cropped the same way a fresh capture is.</span></p>
+<p><span class="new">4PDFs asks for no camera permission and no photo permission. The scanner is the one holding the
+camera; 4PDFs only receives the pages you decided to keep.</span></p>
+<p><span class="new">While it works the status line says</span> <em>Scanning…</em><span class="new">, and when it is done it tells you what you got,
+for example</span> <em>Scanned 3 page(s), 412 words; PDF is 806 KiB</em>. <span class="new">If you back out, it says</span> <em>Scan cancelled</em>.</p>
+<p><span class="new">If the word count is 0, either</span> <strong>OCR document</strong> <span class="new">was off or the page had no text the reader
+could make out. The picture is still there.</span></p>
+
+<h2 id="choices">3. Before you scan: the output choices</h2>
+<p><span class="new">These cards are on the Scan tab, under the Scan button. They decide how the PDF is built.
+Each choice below shows its starting value in bold in the right-hand column.</span></p>
+
+<h3>Page size</h3>
+<p>Sheets turn with the capture. Passports, cards and receipts get their own size; As captured follows
+the pixel count at 300 dpi. A scan can choose its own page on its card.</p>
+<table>
+<tr><th>Choice</th><th>For</th></tr>
+<tr><td>A4 <span class="new">(starting choice)</span>, A5, A3, Letter</td><td><span class="new">Ordinary paper. The sheet turns to match the way you captured the page, so a landscape page gets a landscape sheet.</span></td></tr>
+<tr><td>Passport, Card, Receipt</td><td><span class="new">Small documents, at their real size rather than blown up to fill a sheet.</span></td></tr>
+<tr><td>As captured</td><td><span class="new">The page is whatever the picture is, measured at 300 dpi.</span></td></tr>
+</table>
+<p><strong>Place small documents on A4</strong> <span class="new">(on to start with)</span>: A passport, card or receipt at its true size on an A4
+sheet, like a photocopy; off, the page is the document's own size.</p>
+<p><strong>Split double pages</strong> <span class="new">(off to start with)</span>: A landscape capture with a text-free gutter (an open book)
+becomes two pages. <span class="new">Scan the book spread as one picture and the PDF comes out with a left page and a right
+page, the way the book reads. A landscape capture with no clear gutter, such as a wide table, stays one page.</span></p>
+
+<h3>Image</h3>
+<p>How each page is stored in the PDF: <strong>Greyscale</strong> <span class="new">(starting choice)</span>,
+<strong>Black &amp; white</strong> or <strong>Colour</strong>.
+<span class="new">Greyscale and colour have a</span> <strong>JPEG quality</strong> <span class="new">slider (20 to 95, starting at 60); black and white has none,
+because it is stored without JPEG.</span></p>
+<p><span class="new">Black and white makes much the smallest file and suits plain printed text; colour is largest and keeps a
+letterhead, a photograph or a highlighter mark.</span></p>
+
+<h3>Output resolution</h3>
+<p><strong>Original</strong>, 300, <strong>200</strong> <span class="new">(starting choice)</span>, 150, 100 or 75 dpi.</p>
+<p><span class="new">It changes the picture in the PDF, not the reading of the words:</span> OCR is performed upon the raw camera image
+before post processing delivers the PDF. <span class="new">So a smaller file does not cost you searchable text.
+<strong>Original</strong> keeps every pixel the camera took.</span></p>
+
+<h3>OCR document</h3>
+<p><span class="new">On to start with. Turned off, the words are not read at all and the PDF is a plain picture of the page:
+not searchable, and there is no copying text out of it. Leave it on unless that is what you want.</span></p>
+<p><span class="new">This one is decided when you scan. Turning it on later does not add words to a scan made without them.</span></p>
+
+<h2 id="originals">4. Originals</h2>
+<p><span class="new">Also on the Scan tab.</span> Originals let an export rebuild the PDF with the settings above; they cost the full
+captures in storage until removed.</p>
+<table>
+<tr><th>Choice</th><th>What happens</th></tr>
+<tr><td><strong>Don't keep</strong></td><td><span class="new">The captures go as soon as the PDF is built. Least storage; the PDF is final.</span></td></tr>
+<tr><td><strong>Until exported</strong> <span class="new">(starting choice)</span></td><td><span class="new">They stay while the scan waits in the library, and go after the first export that succeeds.</span></td></tr>
+<tr><td><strong>Keep</strong></td><td><span class="new">They stay until you press</span> <strong>Remove originals</strong> <span class="new">on the card.</span></td></tr>
+</table>
+<p><strong class="new">This is the setting to understand before you change your mind about a scan.</strong>
+<span class="new">While a scan still has its originals (its card says</span> <em>(originals kept)</em><span class="new">), exporting it builds the
+PDF again whenever the output choices, or the card's own page size, have changed since it was made. Once the
+originals are gone, the PDF is exported exactly as it was built: changing the choices, or the card's page
+size, no longer alters it.</span></p>
+<p><span class="new">With the starting choice, that means you can change page size, image or resolution freely until the first
+export. To keep that freedom after exporting, choose</span> <strong>Keep</strong>.</p>
+
+<h2 id="library">5. The library</h2>
+<p><span class="new">Every scan waits on the</span> <strong>Library</strong> <span class="new">tab until you discard it. Exporting saves a copy; the scan stays in
+the library afterwards.</span> <span class="new">Before your first scan it says</span> <em>No scans yet. Tap Scan to capture a
+document.</em></p>
+<p><span class="new">Each scan is a card showing its file name and the date and time of the scan, then a line like</span>
+<em>3 page(s), 412 words, 806 KiB as Greyscale q60, 200 dpi, A4</em><span class="new">: the pages, the words read, the
+size of the PDF and the choices it was built with.</span> <span class="new">If the originals were kept it adds</span> <em>(originals kept)</em>.
+<span class="new">Beneath that are the first words of the text, so you can tell scans apart.</span></p>
+<p><span class="new">The status line counts them:</span> <em>4 scan(s) in the library</em>.</p>
+
+<h2 id="card">6. What you can do with a scan</h2>
+<p><span class="new">Each card carries its own buttons. The same actions are in a menu when you right-click the card or long-press it.</span></p>
+<table>
+<tr><th>Action</th><th>What it does</th></tr>
+<tr><td><strong>File name</strong></td><td><span class="new">The name the PDF will be saved under; each scan has its own. Pressing Done on the keyboard saves the name and goes straight to</span> Export PDF.</td></tr>
+<tr><td><strong>Export PDF</strong></td><td><span class="new">Opens the system file picker with</span> <em>Choose where to save the PDF</em><span class="new">. Save it in any folder the picker reaches: internal storage, a memory card, a USB drive, or a cloud drive's folder. When it is done:</span> <em>Saved 806 KiB as letter.pdf</em>.</td></tr>
+<tr><td><strong>Page: …</strong></td><td><span class="new">The page size for this scan alone.</span> <em>As in Settings</em> <span class="new">follows the Page size card on the Scan tab; anything else overrides it for this one scan. It takes effect when you export, and only while the scan has its originals (section 4).</span></td></tr>
+<tr><td><strong>Discard</strong></td><td><span class="new">Removes the scan from the library at once, the PDF and any originals with it. It does not ask first, and a PDF you have already exported is not touched.</span> <span class="new">It says</span> <em>Discarded</em>.</td></tr>
+<tr><td><strong>Save originals…</strong></td><td><span class="new">Shown only while the scan has its originals. Copies the captures and their OCR JSON, as they came from the scanner, into a folder you choose.</span></td></tr>
+<tr><td><strong>Remove originals</strong></td><td><span class="new">Shown only while the scan has its originals. Deletes them and keeps the PDF, which is then final. The space comes back.</span></td></tr>
+</table>
+
+<h2 id="settings">7. Settings</h2>
+<p><span class="new">The gear at the top right opens Settings, in two tabs, Storage and Look. The back arrow at the top left returns to the scans.</span></p>
+
+<h3>Storage › Library location</h3>
+<p>Scans wait here until exported. A folder of your choice can be one a sync app mirrors; the app's folder on a
+card or drive is private to it.</p>
+<p><span class="new">Choose</span> <strong>Internal storage</strong> <span class="new">(starting choice),</span> <strong>Removable storage</strong><span class="new">, or a folder of your own with</span>
+<strong>Choose folder…</strong>. <span class="new">Changing it moves every scan already there, and each one is copied, read back and
+checked before the old copy is removed:</span> <em>Moving the library to …</em> <span class="new">then</span> <em>Moved 4 scan(s) to …</em>.
+<span class="new">If the move cannot be done, nothing is lost:</span> <em>Library stays where it is: …</em></p>
+<p><span class="new">If the card or drive you chose is not plugged in, the app says</span> <em>… is not present</em> <span class="new">and shows the internal
+library until it comes back. Your scans on the card are not affected.</span></p>
+
+<h3>Storage › Raw captures</h3>
+<p>Every scan's captures and OCR JSON, as they came from the scanner, for other tools to work on (for example
+straightening book pages).</p>
+<p><span class="new">It starts as</span> <em>Not copied</em>. <span class="new">Choose a folder and every scan from then on is copied there as well:</span>
+<em>Raw captures will be copied to …</em> <strong>Stop</strong> <span class="new">ends it. Most people never need this.</span></p>
+
+<h3>Look › Colours</h3>
+<p>The app follows your wallpaper's colours unless you choose its own. <span class="new">Turn on</span>
+<strong>Use the app's own colours</strong> <span class="new">to keep it looking the same whatever your wallpaper does.</span></p>
+
+<h2 id="dex">8. On DeX and with a keyboard</h2>
+<p><span class="new">Scans wait in the library, so you can scan with the phone in your hand and name and export them later
+at the desk. The library and the status line carry over when the app moves between the phone and the DeX screen.</span></p>
+<p><span class="new">4PDFs takes no keyboard shortcuts of its own, so nothing in it can clash with a key you have
+already given to something else. Keys come from 4Zones: install it and these five 4PDFs actions are on its Links
+page, each ready for the key you choose.</span></p>
+<table>
+<tr><th>Action</th><th>What it does</th></tr>
+<tr><td><strong>Scan a document</strong></td><td><span class="new">Opens the scanner straight away</span></td></tr>
+<tr><td><strong>Open 4PDFs</strong></td><td><span class="new">Opens the app and scans nothing, so you can change the page size, image quality and the rest before you do</span></td></tr>
+<tr><td><strong>Export the most recent scan</strong></td><td><span class="new">Asks where to save the newest scan in the library</span></td></tr>
+<tr><td><strong>Open the scan library</strong></td><td><span class="new">Opens the Library tab</span></td></tr>
+<tr><td><strong>Open 4PDFs settings</strong></td><td><span class="new">Opens Settings</span></td></tr>
+</table>
+<p><span class="new">One key of 4PDFs' own is left, and it needs no setting up:</span> <strong>Escape</strong>
+<span class="new">closes Settings.</span></p>
+<p><span class="new">Right-click a card for its actions (section 6), or right-click the background for Scan and Settings.</span></p>
+
+<h2 id="shortcuts">9. Launcher shortcuts</h2>
+<p><span class="new">Long-press the 4PDFs icon and you get five shortcuts:</span></p>
+<table>
+<tr><th>Shortcut</th><th>What it does</th></tr>
+<tr><td><strong>Scan</strong></td><td>Scan a document</td></tr>
+<tr><td><strong>Library</strong></td><td>Open the scan library</td></tr>
+<tr><td><strong>Settings</strong></td><td>Open 4PDFs settings</td></tr>
+<tr><td><strong>Export latest</strong></td><td>Export the most recent scan</td></tr>
+<tr><td><strong>Open 4PDFs</strong></td><td>Open 4PDFs, to set the page size and image quality</td></tr>
+</table>
+<p><span class="new">Any of them can be dragged onto a home screen, or picked up by another app that asks for a shortcut.
+When one does, 4PDFs shows</span> <em>Choose a 4PDFs action</em>: <em>The shortcut you pick opens 4PDFs and does
+this.</em></p>
+
+<h2 id="messages">10. Messages</h2>
+<table>
+<tr><th>Message</th><th>What it means</th></tr>
+<tr><td><em>The document scanner is not available: …</em></td><td><span class="new">Google Play services could not start the scanner. It fetches the scanner the first time you use it, so this can mean the download has not finished. Try again in a minute.</span></td></tr>
+<tr><td><em>Could not build the PDF: …</em></td><td><span class="new">The pages could not be made into a scan, and no card was added. Scan again.</span></td></tr>
+<tr><td><em>Export cancelled</em></td><td><span class="new">You closed the file picker. Nothing was saved and the scan is still in the library.</span></td></tr>
+<tr><td><em>Export failed: …</em></td><td><span class="new">The PDF was not saved. The scan is still in the library, so try again. The picker may have left an empty file under the name you chose; delete it.</span></td></tr>
+<tr><td><em>No file picker available: …</em></td><td><span class="new">The device has no app for choosing where to save files.</span></td></tr>
+<tr><td><em>This scan has no originals</em></td><td><span class="new">There is nothing to save or remove: the originals have already gone.</span></td></tr>
+<tr><td><em>Could not write to …</em></td><td><span class="new">Copying originals or raw captures to the folder you chose failed. The scan itself is untouched.</span></td></tr>
+<tr><td><em>… is not present</em></td><td><span class="new">The card or drive holding the library is not plugged in. See section 7.</span></td></tr>
+<tr><td><em>Library stays where it is: …</em></td><td><span class="new">The move did not happen, and your scans are untouched.</span></td></tr>
+</table>
+
+<h2 id="privacy">11. Privacy</h2>
+<p><span class="new">All the image work, the reading of the words and the building of the PDF happen on your device.</span></p>
+<p><span class="new">4PDFs does not have the internet permission, so it cannot send your documents anywhere.</span></p>
+<p><span class="new">Reading the words needs no download: the model is inside the app.</span></p>
+<p><span class="new">Scanning uses Google Play services, which is where the document scanner comes from, so 4PDFs needs a
+device that has Play services. Play services fetches the scanner itself the first time you scan.
+That is the one part of 4PDFs that is not the app alone, and it is why this page does not tell you
+4PDFs is entirely offline.</span></p>
+<p><span class="new">There is no account, no advertising and no analytics.</span></p>
+<p>See the <a href="/4pdfs/privacy/">4PDFs privacy policy</a>.</p>
+
+<p class="note">© mr-biz.uk · <a href="https://mr-biz.uk/">mr-biz.uk</a></p>
+</div>
+</body>
+</html>

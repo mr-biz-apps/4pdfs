@@ -1,0 +1,14 @@
+*.jks
+*.keystore
+*.p12
+*.pk8
+keystore/
+*signing.properties
+local.properties
+target/
+android/.gradle/
+android/**/build/
+android/app/src/main/jniLibs/
+.idea/
+*.iml
+android/.kotlin/

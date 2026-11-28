@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "index": 0,
+      "image_width_px": 1240,
+      "image_height_px": 1754,
+      "words": [
+        {
+          "text": "Invoice",
+          "left": 120,
+          "top": 149,
+          "right": 320,
+          "bottom": 193
+        },
+        {
+          "text": "2026-10-13",
+          "left": 348,
+          "top": 150,
+          "right": 673,
+          "bottom": 193
+        },
+        {
+          "text": "Customer:",
+          "left": 120,
+          "top": 268,
+          "right": 327,
+          "bottom": 298
+        },
+        {
+          "text": "Ångström",
+          "left": 347,
+          "top": 261,
+          "right": 541,
+          "bottom": 306
+        },
+        {
+          "text": "Ltd",
+          "left": 561,
+          "top": 268,
+          "right": 624,
+          "bottom": 298
+        },
+        {
+          "text": "Total",
+          "left": 119,
+          "top": 348,
+          "right": 213,
+          "bottom": 378
+        },
+        {
+          "text": "1,234.56",
+          "left": 233,
+          "top": 348,
+          "right": 411,
+          "bottom": 383
+        },
+        {
+          "text": "EUR",
+          "left": 431,
+          "top": 349,
+          "right": 513,
+          "bottom": 378
+        },
+        {
+          "text": "Thank",
+          "left": 119,
+          "top": 1506,
+          "right": 219,
+          "bottom": 1530
+        },
+        {
+          "text": "you",
+          "left": 235,
+          "top": 1512,
+          "right": 294,
+          "bottom": 1537
+        },
+        {
+          "text": "for",
+          "left": 310,
+          "top": 1506,
+          "right": 355,
+          "bottom": 1530
+        },
+        {
+          "text": "your",
+          "left": 371,
+          "top": 1512,
+          "right": 444,
+          "bottom": 1537
+        },
+        {
+          "text": "business",
+          "left": 460,
+          "top": 1506,
+          "right": 599,
+          "bottom": 1530
+        }
+      ]
+    }
+  ]
+}

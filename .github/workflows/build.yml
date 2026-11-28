@@ -1,0 +1,205 @@
+name: build
+
+# Documentation and Play-listing commits cannot change what this builds, and running them
+# cost three failed runs on 29 Oct 2026 alone -- two screenshot commits and a markdown one.
+on:
+  push:
+    paths-ignore:
+      - 'play/**'
+      - '**/*.md'
+  pull_request:
+    paths-ignore:
+      - 'play/**'
+      - '**/*.md'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-core:
+    name: Rust core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install poppler-utils and qpdf
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils qpdf
+          pdftotext -v || true
+          qpdf --version
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        env:
+          SCAN_PDF_REQUIRE_TOOLS: "1"
+        run: cargo test --workspace
+
+      - name: Sample PDF
+        run: cargo run -p scan-pdf --example sample -- sample-searchable.pdf
+
+      # This upload is a convenience: nothing downstream reads the sample, and the step above
+      # has already proved it can be produced. It must therefore never fail the job. On 29 and
+      # 31 Oct 2026 it did exactly that -- every build step green, the run red, and the Android
+      # bundle job skipped because it needs this one, so no signed bundle could be cut while the
+      # account's artefact storage quota was full.
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: sample-searchable-pdf
+          path: sample-searchable.pdf
+          # The default is 90 days. Artefacts kept that long filled the account's storage
+          # quota on 29 Oct 2026 (123 artefacts, 1.1 GB), after which EVERY run failed here --
+          # with every build step green -- because no new artefact could be uploaded.
+          retention-days: 7
+
+  android:
+    name: Android bundle
+    runs-on: ubuntu-latest
+    needs: rust-core
+    env:
+      NDK_VERSION: "30.0.16248370"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-37.2" "build-tools;37.0.0" "ndk;$NDK_VERSION" > /dev/null
+
+      - name: Rust toolchain and Android targets
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
+            target
+          # Saved on every run (the key includes the commit), restored from the nearest
+          # earlier one: the cache was first saved with release artefacts only and, keyed on
+          # Cargo.lock alone, never picked up the debug build that CI now does.
+          key: cargo-android-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-android-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-
+            cargo-android-${{ runner.os }}-
+
+      - name: cargo-ndk
+        run: command -v cargo-ndk || cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/**') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # A release build must fail, with a sentence, when the signing inputs are absent; it must
+      # never fall back to another key. Prove that first, on every run.
+      - name: Kotlin unit tests
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon :app:testDebugUnitTest --rerun-tasks
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+            grep -o '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f"
+          done
+          ! grep -l 'failures="[1-9]' app/build/test-results/testDebugUnitTest/*.xml
+          ! grep -l 'errors="[1-9]' app/build/test-results/testDebugUnitTest/*.xml
+
+      - name: Release build without signing inputs fails
+        working-directory: android
+        run: |
+          set +e
+          ./gradlew --no-daemon bundleRelease -Pscanner.abis=arm64-v8a > release-unsigned.log 2>&1
+          STATUS=$?
+          set -e
+          if [ "$STATUS" -eq 0 ]; then
+            echo "bundleRelease succeeded without signing inputs; it must fail" >&2
+            exit 1
+          fi
+          grep -q "Release signing is not configured, so this release build stops here" release-unsigned.log
+          echo "bundleRelease stopped as required:"
+          grep "Release signing is not configured" release-unsigned.log | head -1
+
+      # The release key is never in the repository. CI signs a bundle
+      # only when the FOURPDFS_RELEASE_* secrets are set; otherwise it builds a debug APK, which
+      # is debug-signed and says so in its name.
+      - name: Release keystore from secrets
+        id: keystore
+        env:
+          STORE_BASE64: ${{ secrets.FOURPDFS_RELEASE_STORE_BASE64 }}
+        run: |
+          if [ -n "$STORE_BASE64" ]; then
+            echo "$STORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-store"
+            echo "FOURPDFS_RELEASE_STORE_FILE=$RUNNER_TEMP/release-store" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No FOURPDFS_RELEASE_STORE_BASE64 secret: building a debug APK instead of a release bundle"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build release bundle
+        if: steps.keystore.outputs.signed == 'true'
+        working-directory: android
+        env:
+          FOURPDFS_RELEASE_STORE_PASSWORD: ${{ secrets.FOURPDFS_RELEASE_STORE_PASSWORD }}
+          FOURPDFS_RELEASE_KEY_ALIAS: ${{ secrets.FOURPDFS_RELEASE_KEY_ALIAS }}
+          FOURPDFS_RELEASE_KEY_PASSWORD: ${{ secrets.FOURPDFS_RELEASE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon bundleRelease
+
+      - name: Verify the bundle is signed
+        if: steps.keystore.outputs.signed == 'true'
+        run: |
+          BUNDLE=$(ls android/app/build/outputs/bundle/release/*.aab)
+          echo "$BUNDLE"
+          unzip -l "$BUNDLE" | grep -E "META-INF/.*\.(RSA|EC|SF)$"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.keystore.outputs.signed == 'true'
+        with:
+          name: 4pdfs-release-aab
+          path: android/app/build/outputs/bundle/release/*.aab
+          retention-days: 7
+
+      - name: Build debug APK
+        if: steps.keystore.outputs.signed != 'true'
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+
+      # The debug APK is BUILT but no longer UPLOADED. At 24 MB a push it was the whole of
+      # the 1.1 GB that filled the storage quota, and nothing ever downloaded one.
+      # The build above still proves the Android
+      # side compiles, which is the only thing the upload was really standing in for.

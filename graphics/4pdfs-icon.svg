@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108">
+  <!-- The launcher icon (res/drawable/ic_launcher_foreground.xml) on the family navy. -->
+  <rect width="108" height="108" fill="#0F172A"/>
+  <path fill="#F8FAFC" d="M38,30 H62 L74,42 V78 A4,4 0 0 1 70,82 H38 A4,4 0 0 1 34,78 V34 A4,4 0 0 1 38,30 Z"/>
+  <path fill="#94A3B8" d="M62,30 V40 A2,2 0 0 0 64,42 H74 Z"/>
+  <path fill="#38BDF8" d="M28,54 H80 A3,3 0 0 1 83,57 V61 A3,3 0 0 1 80,64 H28 A3,3 0 0 1 25,61 V57 A3,3 0 0 1 28,54 Z"/>
+</svg>
