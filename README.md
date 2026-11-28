@@ -4,7 +4,7 @@ An offline document scanner for Android that writes **searchable PDFs**: the sca
 you see it, with an invisible, correctly positioned text layer underneath, so a PDF reader can
 find and copy the words.
 
-[<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png"
+[<img src="https://play.google.com/intl/en_gb/badges/static/images/badges/en_badge_web_generic.png"
       alt="Get it on Google Play" height="80">](https://play.google.com/store/apps/details?id=uk.mr_biz.fourpdfs)
 
 - **Android only** (Android 12 and later), made for phones, tablets and Samsung DeX windows.
