@@ -4,6 +4,9 @@ An offline document scanner for Android that writes **searchable PDFs**: the sca
 you see it, with an invisible, correctly positioned text layer underneath, so a PDF reader can
 find and copy the words.
 
+[<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png"
+      alt="Get it on Google Play" height="80">](https://play.google.com/store/apps/details?id=uk.mr_biz.fourpdfs)
+
 - **Android only** (Android 12 and later), made for phones, tablets and Samsung DeX windows.
 - **Offline. The app has no internet permission at all** — in fact it declares no permission
   of its own. Scanning, text recognition and PDF writing all happen on the device, and the
@@ -11,9 +14,8 @@ find and copy the words.
 - **Built on [pdfcraft](https://github.com/storytold/pdfcraft)**, the pure-Rust PDF engine by the
   [ArtCraft](https://getartcraft.com/) team (MIT OR Apache-2.0). 4PDFs uses its `pdfcraft-cos`
   and `pdfcraft-create` crates to write every file. Thank you to its authors.
-- **Free on Google Play**: <https://play.google.com/store/apps/details?id=uk.mr_biz.fourpdfs>
-  (application id `uk.mr_biz.fourpdfs`). No purchase, no subscription, no advertising and no
-  in-app products. You do not have to build it to use it. Manual:
+- **Free on Google Play** (application id `uk.mr_biz.fourpdfs`). No purchase, no subscription,
+  no advertising and no in-app products. You do not have to build it to use it. Manual:
   <https://mr-biz.uk/4pdfs/manual/>.
   Privacy policy: <https://mr-biz.uk/4pdfs/privacy/>.
 
@@ -202,3 +204,5 @@ cargo run -p scan-jni --example raw2pdf -- <folder-with-page-N.jpg-and-ocr.json>
 ## Contact
 
 Support and security reports: support@mr-biz.uk.
+
+Google Play and the Google Play logo are trademarks of Google LLC.
