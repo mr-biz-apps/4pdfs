@@ -4,6 +4,7 @@ description = "JNI facade over scan-pdf for the 4PDFs Android app (libfourpdfs.s
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [lib]

@@ -4,6 +4,7 @@ description = "Searchable PDF generation: scanned JPEG pages plus an invisible O
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 
 [lib]
