@@ -11,7 +11,10 @@ find and copy the words.
 - **Built on [pdfcraft](https://github.com/storytold/pdfcraft)**, the pure-Rust PDF engine by the
   [ArtCraft](https://getartcraft.com/) team (MIT OR Apache-2.0). 4PDFs uses its `pdfcraft-cos`
   and `pdfcraft-create` crates to write every file. Thank you to its authors.
-- Distributed through Google Play (application id `uk.mr_biz.fourpdfs`). Manual: <https://mr-biz.uk/4pdfs/manual/>.
+- **Free on Google Play**: <https://play.google.com/store/apps/details?id=uk.mr_biz.fourpdfs>
+  (application id `uk.mr_biz.fourpdfs`). No purchase, no subscription, no advertising and no
+  in-app products. You do not have to build it to use it. Manual:
+  <https://mr-biz.uk/4pdfs/manual/>.
   Privacy policy: <https://mr-biz.uk/4pdfs/privacy/>.
 
 ## Not buildable from free software alone
