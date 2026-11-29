@@ -43,6 +43,14 @@
     <string name="status_no_picker">No file picker available: %1$s</string>
     <string name="status_scanner_unavailable">The document scanner is not available: %1$s</string>
     <string name="status_discarded">Discarded</string>
+    <!-- Settled (P7b): Discard could not delete every file of a scan, so it is still listed.
+         %1$s is the scan's name, %2$s where the library is. -->
+    <string name="status_discard_failed">Not discarded: %1$s is still in %2$s</string>
+    <!-- Settled by the PM (P7b): a scan was made and stored, but with originals not kept its
+         captures could not be removed. %1$s is the scan's name, %2$s where the library is. It
+         leads with the scan being made, because that is the part the user asked for and it
+         succeeded; the previous wording said "Could not build the PDF", which was false. -->
+    <string name="status_originals_not_cleared">Scanned %1$s. Originals not removed: they are still in %2$s</string>
     <string name="status_settings_unreadable">Your settings could not be read, so the standard ones are in use. Your scans are still where you put them — choose the library again in Settings to see them.</string>
     <string name="status_volume_absent">%1$s is not present</string>
     <string name="status_library_fallback">%1$s: %2$s. Showing the internal library instead</string>
@@ -53,6 +61,11 @@
     <string name="status_moved_library">Moved %1$d scan(s) to %2$s</string>
     <string name="status_move_failed">Library stays where it is: %1$s</string>
     <string name="status_copied_to_folder">%1$s: %2$d file(s) copied to %3$s</string>
+    <!-- A rename or a page choice that could not be stored. %1$s is the scan's name as it still
+         stands, %2$s the reason. Settled by the PM: it matches status_move_failed's register
+         ("Library stays where it is"), and it leads with what is still true rather than with
+         the failure, so the user knows nothing was lost. -->
+    <string name="status_change_not_saved">%1$s stays as it was: %2$s</string>
     <string name="status_copy_failed">Could not write to %1$s: %2$s</string>
     <string name="status_no_originals">This scan has no originals</string>
 

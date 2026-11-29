@@ -56,6 +56,14 @@ data class ScanEntry(
     }
 }
 
+/**
+ * [Library.addStored] stored the scan [entry] — PDF and sidecar written, the scan listed — and
+ * then could not remove the captures that were not to be kept. Not a failed scan: the captures
+ * are still in the scan's directory, and go with it when the scan is discarded.
+ */
+class CapturesNotCleared(val entry: ScanEntry, cause: Exception) :
+    java.io.IOException("${entry.id}: stored, but its captures could not be removed", cause)
+
 /** Where capture [index] of scan [id] is stored, relative to the store root. */
 fun capturePath(id: String, index: Int): String = "$id/page-$index.jpg"
 
@@ -152,7 +160,15 @@ class Library(val store: Store) {
         if (keepOriginals) store.write("$id/ocr.json", ocrJson.toByteArray(Charsets.UTF_8))
         writeSidecar(entry)
         entriesList.add(0, entry)
-        if (!keepOriginals) store.remove(id)
+        if (!keepOriginals) {
+            try {
+                store.remove(id)
+            } catch (e: Exception) {
+                // The scan is stored and listed; only this last step failed. Said as what it
+                // is, so the caller does not report a scan that worked as one that did not.
+                throw CapturesNotCleared(entry, e)
+            }
+        }
         return entry
     }
 
@@ -195,16 +211,54 @@ class Library(val store: Store) {
         return updated
     }
 
-    fun remove(id: String) {
-        val entry = get(id) ?: return
-        entriesList.remove(entry)
-        for (name in listOf(entry.pdfName, entry.sidecarName, entry.id)) {
-            try {
+    /**
+     * Delete the scan [id]: its captures, its PDF and its sidecar, **in that order, stopping
+     * at the first that cannot be removed**. Returns the names not confirmed gone — the one
+     * that failed and those not attempted — and empty when the scan is gone, which is the
+     * only case in which it also leaves [entries]. An id that is not here returns empty.
+     *
+     * **The order is the point, and it is not to be "improved" into removing whatever can be
+     * removed.** [open] shows a scan only while both its sidecar and its PDF are there, so
+     * they are what makes anything left behind visible. An earlier version of this function
+     * tried all three whatever happened to the others, and with only the PDF refused it
+     * removed the sidecar: the scan left the library at the next start with its PDF still on
+     * the store — a complete copy of a document the user had been told was discarded, which
+     * on the internal library nothing in the app can reach. That is the harm our privacy
+     * policy's sentence "Discard on a scan deletes it" is about (P7b, measured). Stopping at
+     * the first failure leaves instead a scan that is still listed and can be discarded
+     * again:
+     *
+     *  - the captures cannot go: everything stays, the scan is listed as before;
+     *  - the PDF cannot go: the PDF and the sidecar stay, the scan is listed;
+     *  - the sidecar cannot go: it alone stays. This is the one remnant left: [open] does
+     *    not list a sidecar without its PDF. It holds the scan's name, date and counts and
+     *    the first twelve words of its text, and it is last so that it is the least that
+     *    can be left.
+     *
+     * Each name counts as gone only on two independent grounds: the store's [Store.remove]
+     * returned, **and** [Store.exists] says it is not there. Neither alone is enough: a store
+     * may return without having removed, and `exists` answers false for a store that cannot
+     * look.
+     */
+    fun remove(id: String): List<String> {
+        val entry = get(id) ?: return emptyList()
+        val sequence = listOf(entry.id, entry.pdfName, entry.sidecarName)
+        for ((i, name) in sequence.withIndex()) {
+            val removed = try {
                 store.remove(name)
+                true
             } catch (e: Exception) {
-                // Leave what cannot be removed; the next open ignores an orphaned file.
+                false
             }
+            val stillThere = try {
+                store.exists(name)
+            } catch (e: Exception) {
+                true
+            }
+            if (!removed || stillThere) return sequence.drop(i)
         }
+        entriesList.remove(entry)
+        return emptyList()
     }
 
     /**
@@ -225,6 +279,9 @@ class Library(val store: Store) {
             check(target.read(name).contentEquals(data)) { "$name: copy does not match" }
         }
         val moved = entriesList.size
+        // What [remove] could not delete here is deliberately not acted on (P7): every scan is
+        // at [target], read back and equal, and what a move should do about copies it could
+        // not clear from the old place is a question for the order that owns this function.
         for (entry in ArrayList(entriesList)) remove(entry.id)
         return moved
     }

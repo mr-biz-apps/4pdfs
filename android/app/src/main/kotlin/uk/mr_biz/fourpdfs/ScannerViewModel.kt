@@ -18,6 +18,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import uk.mr_biz.fourpdfs.data.CapturesNotCleared
 import uk.mr_biz.fourpdfs.data.FileStore
 import uk.mr_biz.fourpdfs.data.Folder
 import uk.mr_biz.fourpdfs.data.Library
@@ -92,9 +93,21 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * The cache copy handed to the document picker, held here rather than on the activity: the
-     * activity is recreated by a rotation, by the move between phone and DeX and by the system
-     * reclaiming memory, and a field on it is gone by the time the picker's result arrives. The
-     * view model outlives all three, so the export survives them (P4 part 3).
+     * activity is recreated by any configuration change while the picker is in front — a
+     * rotation, the move between phone and DeX, a change of theme or display size — and a
+     * field on it is gone by the time the picker's result arrives. The view model outlives a
+     * configuration change, so the export survives those (P4 part 3).
+     *
+     * **It does not outlive the process**, and an earlier version of this comment said it did.
+     * When the system reclaims memory it kills the process, and the view model dies with it;
+     * the same is true of an activity the system destroys outright rather than recreates. The
+     * result then arrives in a new process with nothing here: the export ends as cancelled,
+     * the empty document the picker created is removed, and the startup sweep deletes the
+     * orphaned cache copy. (Measured: the status line says "Export cancelled" only for a
+     * moment, because the library's own line replaces it as soon as the library has opened.)
+     * That behaviour is deliberate and is not to be changed here. Carrying a
+     * pending export through process death would need `SavedStateHandle` (the scan's id, and
+     * the copy rebuilt from the library on return), and that is not done.
      */
     var pendingExport: File? = null
         private set
@@ -183,6 +196,52 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Library thread. Read the library again from its store after something failed, so that
+     * what is shown is what is stored and not what a failed write was about to store
+     * (`Library.update` changes the entry in memory before it writes the sidecar).
+     *
+     * This never throws. On a picked folder `open` itself throws when the folder cannot be
+     * listed, and the places that call this are `catch` blocks: an exception there escapes the
+     * coroutine and ends the process, which is the crash this exists to prevent (P6c). If the
+     * folder cannot be read the library shows as empty, which is what it is for now.
+     */
+    private fun reread(lib: Library) {
+        try {
+            lib.open()
+        } catch (e: Exception) {
+            Log.w(TAG, "the library at ${lib.store.label} could not be read again", e)
+        }
+    }
+
+    /**
+     * Library thread. A change to the scan [id] threw while being stored (P6c).
+     *
+     * **Every failure a store reports arrives here as an exception**: `SafStoreAdapter` turns
+     * `SafStore`'s false into an `IOException`, and an exception that leaves a
+     * `viewModelScope` coroutine ends the process. So each launch on the library thread that
+     * can reach a store write catches, and none of them does so silently — a change that did
+     * not stick and said nothing is worse than a crash, because the user will believe it.
+     *
+     * What to say is read from the library, not from the exception, because a write can
+     * report failure with the change in place: [took] says whether the scan as stored now has
+     * the change. If it has, nothing went wrong that the user needs telling. If the scan is
+     * there without it, the line says it stays as it was. If the scan is not there at all,
+     * the line says the library could not be written to.
+     */
+    private suspend fun changeFailed(lib: Library, id: String, e: Exception, took: (ScanEntry) -> Boolean) {
+        Log.e(TAG, "a change to $id was not stored", e)
+        reread(lib)
+        val now = lib.get(id)
+        val message = when {
+            now == null -> str(R.string.status_copy_failed, lib.store.label, e.message ?: "")
+            took(now) -> null
+            else -> str(R.string.status_change_not_saved, now.name, e.message ?: "")
+        }
+        // `busy` is read off the main thread here and in the callers: known, unobserved, left as it is.
+        publish(lib, message, busyNow = busy)
+    }
+
     private suspend fun publish(lib: Library, newStatus: String? = null, busyNow: Boolean = false) {
         val list = lib.entries.toList()
         withContext(Dispatchers.Main) {
@@ -261,7 +320,8 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "library move failed", e)
-                lib.open()
+                // Not `lib.open()` bare: on a picked folder that throws, and from inside a catch.
+                reread(lib)
                 publish(lib, str(R.string.status_move_failed, e.message ?: ""))
             }
         }
@@ -348,11 +408,24 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                 val (entry, rawStatus) = captureStreamed(lib, sources, ocr)
                 publish(lib, str(R.string.status_scanned, entry.pdfPages, entry.words, entry.pdfBytes / 1024))
                 rawStatus?.let { withContext(Dispatchers.Main) { status = it } }
+            } catch (e: CapturesNotCleared) {
+                capturesNotCleared(lib, e)
             } catch (e: Throwable) {
                 Log.e(TAG, "store scan failed", e)
                 publish(lib, str(R.string.status_build_failed, e.message ?: e.toString()))
             }
         }
+    }
+
+    /**
+     * Library thread. The scan was built and stored, and the captures that were not to be
+     * kept could not be removed (P7b). This used to fall into the catch below it and say
+     * "Could not build the PDF", which was false — the PDF was built and the scan is listed —
+     * and worse than the silence it replaced. It says what happened and where they are.
+     */
+    private suspend fun capturesNotCleared(lib: Library, e: CapturesNotCleared) {
+        Log.w(TAG, "scan ${e.entry.id} stored; its captures could not be removed", e)
+        publish(lib, str(R.string.status_originals_not_cleared, e.entry.name, lib.store.label))
     }
 
     /** The dummy scan (`--ez dummy_scan true`): pages and OCR already in hand. Any thread. */
@@ -366,6 +439,8 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                 val (entry, rawStatus) = finishStored(lib, id, pages.size, ocrJson, now)
                 publish(lib, str(R.string.status_scanned, entry.pdfPages, entry.words, entry.pdfBytes / 1024))
                 rawStatus?.let { withContext(Dispatchers.Main) { status = it } }
+            } catch (e: CapturesNotCleared) {
+                capturesNotCleared(lib, e)
             } catch (e: Throwable) {
                 Log.e(TAG, "store scan failed", e)
                 publish(lib, str(R.string.status_build_failed, e.message ?: e.toString()))
@@ -571,7 +646,8 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Throwable) {
                 val kept = id.isNotEmpty() && (0 until count).all { lib.store.exists(capturePath(id, it)) }
                 Log.e("ScanBench", "stream failed pages=$count after=$reached captures_still_stored=$kept peak_while_storing_mb=$peak: $e")
-                if (id.isNotEmpty()) lib.store.remove(id)
+                // A picked folder's remove throws when it fails, and this is a catch block.
+                if (id.isNotEmpty()) runCatching { lib.store.remove(id) }
                 publish(lib, str(R.string.status_build_failed, e.toString()))
             } finally {
                 src.deleteRecursively()
@@ -671,6 +747,8 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "prepare export failed", e)
+                // A rebuild or a tidied name may have reached memory and not the store.
+                reread(lib)
                 publish(lib, str(R.string.status_export_failed, e.message ?: ""))
             }
         }
@@ -710,8 +788,12 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
             val entry = lib.get(id) ?: return@launch
             val newName = if (settle) normaliseName(name) else name
             if (newName != entry.name) {
-                lib.update(entry.copy(name = newName))
-                publish(lib, busyNow = busy)
+                try {
+                    lib.update(entry.copy(name = newName))
+                    publish(lib, busyNow = busy)
+                } catch (e: Exception) {
+                    changeFailed(lib, id, e) { it.name == newName }
+                }
             }
         }
     }
@@ -722,8 +804,12 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
             val lib = library ?: return@launch
             val entry = lib.get(id) ?: return@launch
             if (entry.pageSize != pageSize) {
-                lib.update(entry.copy(pageSize = pageSize))
-                publish(lib, busyNow = busy)
+                try {
+                    lib.update(entry.copy(pageSize = pageSize))
+                    publish(lib, busyNow = busy)
+                } catch (e: Exception) {
+                    changeFailed(lib, id, e) { it.pageSize == pageSize }
+                }
             }
         }
     }
@@ -731,11 +817,21 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
     fun discard(id: String) {
         viewModelScope.launch(libraryThread) {
             val lib = library ?: return@launch
-            lib.remove(id)
-            // The scan's export copy goes with it, so a crash between an export and its
+            val name = lib.get(id)?.name ?: id
+            // "Discarded" is said only when the library has checked that the captures, the PDF
+            // and the sidecar are gone (P7): our privacy policy says Discard deletes a scan.
+            // `Library.remove` does not throw; it stops at the first it cannot remove, answers
+            // with what is still there, and keeps the scan listed, so it can be tried again.
+            val left = lib.remove(id)
+            // The scan's export copy goes either way, so a crash between an export and its
             // cleanup cannot leave a complete copy of a discarded document behind (P4 part 2).
             deleteExportCopy(id)
-            publish(lib, str(R.string.status_discarded))
+            if (left.isEmpty()) {
+                publish(lib, str(R.string.status_discarded))
+            } else {
+                Log.w(TAG, "discard of $id left $left in ${lib.store.label}")
+                publish(lib, str(R.string.status_discard_failed, name, lib.store.label))
+            }
         }
     }
 
@@ -746,7 +842,12 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                 lib.removeOriginals(id)
                 publish(lib, busyNow = busy)
             } catch (e: Exception) {
+                // This used to log and say nothing, leaving the card as it was. The captures may
+                // be gone with the sidecar still claiming them, or still there: show what is
+                // stored and say that the library could not be written to.
                 Log.w(TAG, "remove originals failed", e)
+                reread(lib)
+                publish(lib, str(R.string.status_copy_failed, lib.store.label, e.message ?: ""), busyNow = busy)
             }
         }
     }

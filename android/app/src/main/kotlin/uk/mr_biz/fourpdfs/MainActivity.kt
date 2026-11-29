@@ -392,6 +392,10 @@ class MainActivity : ComponentActivity() {
      * between phone and DeX, or the system reclaiming memory while the picker is in front: the
      * result then arrived with nothing to copy, the export was reported as cancelled, and the
      * user was left with the 0-byte document the picker had already created for them.
+     *
+     * The view model carries the file across a configuration change. It does not carry it
+     * across the process being killed, which is what reclaiming memory means in practice: see
+     * [ScannerViewModel.pendingExport] for what happens then and why that is left as it is.
      */
     private fun startExport(id: String) {
         vm.prepareExport(id) { _, name ->
@@ -412,8 +416,11 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (source == null || !source.isFile) {
-            removeUnwrittenDestination(uri)
-            vm.exportFinished(false, getString(R.string.status_export_cancelled))
+            // Two provider calls, so not on the main thread; the message goes back to it.
+            worker.execute {
+                removeUnwrittenDestination(uri)
+                runOnUiThread { vm.exportFinished(false, getString(R.string.status_export_cancelled)) }
+            }
             return
         }
         worker.execute {

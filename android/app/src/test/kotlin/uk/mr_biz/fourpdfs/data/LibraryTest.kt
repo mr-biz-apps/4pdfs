@@ -8,7 +8,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assume.assumeTrue
 import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
 
 class LibraryTest {
 
@@ -101,6 +104,157 @@ class LibraryTest {
         assertEquals(listOf("p0", "p1"), pages.map { String(it) })
         assertEquals("{\"v\":1}", ocr)
         assertNull(moved.originals(b.id))
+    }
+
+    /** A store whose removals can be made to refuse, or to return having removed nothing. */
+    private class FaultyStore(private val inner: Store) : Store by inner {
+        val refuse = HashSet<String>()
+        val pretend = HashSet<String>()
+        val asked = ArrayList<String>()
+
+        override fun remove(path: String) {
+            asked += path
+            if (path in refuse) throw IOException("$path: could not remove")
+            if (path in pretend) return
+            inner.remove(path)
+        }
+    }
+
+    /**
+     * Discard must not say a scan is gone while its files are there (P7): our privacy policy
+     * says Discard deletes a scan. `remove` used to drop the entry first and swallow every
+     * failure, so the scan left the list and came back at the next open.
+     */
+    @Test
+    fun aScanStaysListedUntilItsFilesAreGone() {
+        val store = FaultyStore(FileStore(temp.newFolder("refuse"), "refuse"))
+        val lib = Library(store).open()
+        val a = lib.add(listOf("jpg".toByteArray()), "{}", "%PDF-a".toByteArray(), 1, 1, "a", "x", true, nowSecs = 300)
+        val b = lib.add(listOf("jpg".toByteArray()), "{}", "%PDF-b".toByteArray(), 1, 1, "b", "x", true, nowSecs = 301)
+
+        // The PDF is refused. The captures, which come first, go; the sidecar is not touched.
+        store.refuse += a.pdfName
+        assertEquals(listOf(a.pdfName, a.sidecarName), lib.remove(a.id))
+        assertEquals(listOf(a.id, a.pdfName), store.asked)
+        // Still listed, here and after a reopen.
+        assertEquals(setOf(a.id, b.id), lib.entries.map { it.id }.toSet())
+        assertEquals(setOf(a.id, b.id), Library(store).open().entries.map { it.id }.toSet())
+        assertFalse(store.exists(a.id))
+        assertEquals("%PDF-a", String(lib.pdf(a.id)))
+
+        // Tried again once the store allows it: gone, and it does not come back.
+        store.refuse.clear()
+        assertEquals(emptyList<String>(), lib.remove(a.id))
+        assertEquals(listOf(b.id), lib.entries.map { it.id })
+        assertFalse(store.exists(a.pdfName) || store.exists(a.sidecarName) || store.exists(a.id))
+        assertEquals(listOf(b.id), Library(store).open().entries.map { it.id })
+
+        // An id that is not here has nothing left to report.
+        assertEquals(emptyList<String>(), lib.remove("no-such-scan"))
+    }
+
+    /** `remove` returning is not taken on trust: what is still there is still there. */
+    @Test
+    fun aRemovalThatReturnsWithoutRemovingIsNotBelieved() {
+        val store = FaultyStore(FileStore(temp.newFolder("pretend"), "pretend"))
+        val lib = Library(store).open()
+        val a = lib.add(listOf("jpg".toByteArray()), "{}", "%PDF-a".toByteArray(), 1, 1, "a", "x", true, nowSecs = 400)
+        store.pretend += a.id
+        assertEquals(listOf(a.id, a.pdfName, a.sidecarName), lib.remove(a.id))
+        assertEquals(listOf(a.id), lib.entries.map { it.id })
+        assertTrue(store.exists(capturePath(a.id, 0)))
+    }
+
+    /**
+     * The order of removal, and that nothing is removed after a failure (P7b). Trying all three
+     * regardless removed the sidecar when only the PDF was refused, and [Library.open] then no
+     * longer listed a scan whose PDF was still on the store.
+     */
+    @Test
+    fun removalStopsAtTheFirstFailureAndTheSidecarGoesLast() {
+        val store = FaultyStore(FileStore(temp.newFolder("sequence"), "sequence"))
+        val lib = Library(store).open()
+        val a = lib.add(listOf("jpg".toByteArray()), "{}", "%PDF-a".toByteArray(), 1, 1, "a", "x", true, nowSecs = 500)
+
+        // The captures are refused: the PDF and the sidecar could go, and are not even asked for.
+        store.refuse += a.id
+        assertEquals(listOf(a.id, a.pdfName, a.sidecarName), lib.remove(a.id))
+        assertEquals(listOf(a.id), store.asked)
+        assertTrue(store.exists(capturePath(a.id, 0)) && store.exists(a.pdfName) && store.exists(a.sidecarName))
+        assertEquals(listOf(a.id), Library(store).open().entries.map { it.id })
+
+        // All allowed: asked for in order, the sidecar last, and the scan is gone.
+        store.refuse.clear()
+        store.asked.clear()
+        assertEquals(emptyList<String>(), lib.remove(a.id))
+        assertEquals(listOf(a.id, a.pdfName, a.sidecarName), store.asked)
+        assertTrue(lib.entries.isEmpty() && Library(store).open().entries.isEmpty())
+
+        // The one remnant the order can leave: a sidecar whose removal is refused after its
+        // PDF has gone. It is reported, the entry stays for this run, and it is all that stays.
+        val b = lib.add(listOf("jpg".toByteArray()), "{}", "%PDF-b".toByteArray(), 1, 1, "b", "x", true, nowSecs = 501)
+        store.refuse += b.sidecarName
+        assertEquals(listOf(b.sidecarName), lib.remove(b.id))
+        assertEquals(listOf(b.id), lib.entries.map { it.id })
+        assertFalse(store.exists(b.id) || store.exists(b.pdfName))
+        assertTrue(store.exists(b.sidecarName))
+    }
+
+    /** A scan whose captures could not be cleared is a stored scan, and is reported as one. */
+    @Test
+    fun aScanWhoseCapturesCouldNotBeClearedIsStillStored() {
+        val store = FaultyStore(FileStore(temp.newFolder("notcleared"), "notcleared"))
+        val lib = Library(store).open()
+        val id = lib.newId(600)
+        lib.store.write(capturePath(id, 0), "p".toByteArray())
+        store.refuse += id
+        try {
+            lib.addStored(id, 1, "{}", "%PDF".toByteArray(), 1, 0, "", "x", keepOriginals = false, nowSecs = 600)
+            throw AssertionError("the refused removal was not reported")
+        } catch (e: CapturesNotCleared) {
+            assertEquals(id, e.entry.id)
+        }
+        assertEquals(listOf(id), lib.entries.map { it.id })
+        assertEquals(listOf(id), Library(store).open().entries.map { it.id })
+        assertTrue(store.exists(capturePath(id, 0)))
+        // Discarding the scan takes the captures with it.
+        store.refuse.clear()
+        assertEquals(emptyList<String>(), lib.remove(id))
+        assertFalse(store.exists(id))
+    }
+
+    /**
+     * `File.delete` only returns false when it fails, and `FileStore.remove` ignored it, so on
+     * the internal library a refused removal looked like one that worked (P7).
+     */
+    @Test
+    fun fileStoreSaysWhenItCouldNotRemove() {
+        val root = temp.newFolder("locked")
+        val store = FileStore(root, "locked")
+        store.write("a.pdf", "%PDF".toByteArray())
+        store.write("a/page-0.jpg", "jpg".toByteArray())
+        store.remove("never-there.pdf")
+
+        assertTrue(root.setWritable(false))
+        // Nothing here to test where a read-only directory does not stop its owner (root).
+        assumeTrue(!runCatching { File(root, "probe").createNewFile() }.getOrDefault(false))
+        try {
+            for (name in listOf("a.pdf", "a")) {
+                try {
+                    store.remove(name)
+                    throw AssertionError("$name: remove returned with the file still there")
+                } catch (e: IOException) {
+                    assertTrue(store.exists(name))
+                }
+            }
+            // The directory's contents could go even though the directory itself could not.
+            assertFalse(store.exists("a/page-0.jpg"))
+        } finally {
+            root.setWritable(true)
+        }
+        store.remove("a.pdf")
+        store.remove("a")
+        assertFalse(store.exists("a.pdf") || store.exists("a"))
     }
 
     @Test

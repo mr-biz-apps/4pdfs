@@ -54,11 +54,24 @@ fun ScanCard(
     onSaveOriginals: () -> Unit,
     onPageSize: (PageSize?) -> Unit = {},
 ) {
+    // The name being typed is the card's own until it is settled (P6b). It used to be saved
+    // on every keystroke, and in a picked folder each of those saves deletes the sidecar and
+    // renames a new one into its place, so typing five characters left the scan five times
+    // with a moment in which it had no sidecar at all.
     var name by rememberSaveable(entry.id, entry.name) { mutableStateOf(entry.name) }
     var pageMenu by remember { mutableStateOf(false) }
+    // Every way of exporting from this card settles the name first: the button, the menu entry
+    // and the keyboard's Done. Tapping Export does not take focus from the name field, so
+    // nothing else would save what was typed, and the export would go out under the old name.
+    // The order holds because the view model runs both on its one library thread, in the
+    // order they are asked for, and the rename has written the sidecar before it yields.
+    val exportAsTyped = {
+        onRename(name, true)
+        onExport()
+    }
     val pageLabels = pageChoices()
     val menu = buildList {
-        add(MenuEntry(stringResource(R.string.action_export), !busy, onExport))
+        add(MenuEntry(stringResource(R.string.action_export), !busy, exportAsTyped))
         if (entry.hasOriginals) {
             add(MenuEntry(stringResource(R.string.action_save_originals), !busy, onSaveOriginals))
             add(MenuEntry(stringResource(R.string.action_remove_originals), !busy, onRemoveOriginals))
@@ -92,22 +105,16 @@ fun ScanCard(
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = name,
-                onValueChange = {
-                    name = it
-                    onRename(it, false)
-                },
+                onValueChange = { name = it },
                 label = { Text(stringResource(R.string.card_file_name)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    onRename(name, true)
-                    onExport()
-                }),
+                keyboardActions = KeyboardActions(onDone = { exportAsTyped() }),
                 modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) onRename(name, true) },
             )
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onExport, enabled = !busy) { Text(stringResource(R.string.action_export)) }
+                FilledTonalButton(onClick = exportAsTyped, enabled = !busy) { Text(stringResource(R.string.action_export)) }
                 Box {
                     val current = entry.pageSize?.let { p -> pageLabels.first { it.first == p }.second }
                         ?: stringResource(R.string.page_follow_settings)
