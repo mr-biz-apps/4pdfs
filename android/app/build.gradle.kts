@@ -126,8 +126,12 @@ android {
         applicationId = "uk.mr_biz.fourpdfs"
         minSdk = rustMinSdk
         targetSdk = 37
-        versionCode = 11
-        versionName = "0.3.8"
+        versionCode = 12
+        versionName = "0.3.9"
+        // The instrumented suite (src/androidTest). It is never run through a Gradle
+        // `connected*` task, which installs on every attached device: the command is in the
+        // header of `SafStoreRouteTest`.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += rustAbis
         }
@@ -568,4 +572,9 @@ dependencies {
     implementation(libs.mlkit.text.recognition)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    // Instrumented tests only. Nothing here may reach a release: no matcher, mock or UI-test
+    // library, because every dependency is one the release's licence list must never see.
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

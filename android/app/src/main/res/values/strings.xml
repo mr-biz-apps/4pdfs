@@ -51,6 +51,9 @@
          leads with the scan being made, because that is the part the user asked for and it
          succeeded; the previous wording said "Could not build the PDF", which was false. -->
     <string name="status_originals_not_cleared">Scanned %1$s. Originals not removed: they are still in %2$s</string>
+    <!-- A scan ran out of memory building its PDF.
+         The apostrophe is escaped for the resource compiler; what is shown has a plain one. -->
+    <string name="status_scan_too_long">That scan was too long for this device\'s memory. Nothing was added; scan fewer pages at a time.</string>
     <string name="status_settings_unreadable">Your settings could not be read, so the standard ones are in use. Your scans are still where you put them — choose the library again in Settings to see them.</string>
     <string name="status_volume_absent">%1$s is not present</string>
     <string name="status_library_fallback">%1$s: %2$s. Showing the internal library instead</string>

@@ -12,6 +12,14 @@ import java.io.IOException
 interface Store {
     val label: String
 
+    /**
+     * Whether this app is the only thing that writes here: its own files directory, or its
+     * own folder on a card or drive. False unless a store says otherwise, and false for a
+     * folder the user picked, which is theirs. `sweepOrphans` removes nothing from a store
+     * that is not private (P5 part 3).
+     */
+    val privateToApp: Boolean get() = false
+
     /** Names in the root; directories end with `/`. */
     fun list(): List<String>
 
@@ -39,6 +47,9 @@ interface Store {
 }
 
 class FileStore(private val root: File, override val label: String) : Store {
+
+    /** Both places a [FileStore] is made on are the app's own (`ScannerViewModel.makeStore`). */
+    override val privateToApp: Boolean get() = true
 
     private fun resolve(path: String): File {
         val parts = path.split('/').filter { it.isNotEmpty() }

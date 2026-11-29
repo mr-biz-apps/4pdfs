@@ -28,7 +28,10 @@ object DocumentScanner {
 
     private const val TAG = "DocumentScanner"
 
-    /** Hard upper bound on pages per scan (the scanner requires some limit). */
+    /**
+     * Hard upper bound on pages per scan (the scanner requires some limit). No device is
+     * offered more; what a device is offered is `PageLimit.forHeap`, which this clamps.
+     */
     const val MAX_PAGE_LIMIT = 500
 
     class Scan(val pages: List<ByteArray>, val ocrJson: String)

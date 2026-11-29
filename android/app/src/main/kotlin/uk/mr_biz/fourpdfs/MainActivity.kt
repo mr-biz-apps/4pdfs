@@ -286,9 +286,11 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+        // The limit this device's memory allows, set by `scanStarted` just above (P5 part 5).
+        val pageLimit = vm.scanPageLimit
         worker.execute {
             try {
-                val sender = DocumentScanner.startScanIntent(this, DocumentScanner.MAX_PAGE_LIMIT)
+                val sender = DocumentScanner.startScanIntent(this, pageLimit)
                 runOnUiThread { launchScanner(sender) }
             } catch (e: Exception) {
                 Log.e(TAG, "document scanner unavailable", e)
