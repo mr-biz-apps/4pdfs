@@ -58,6 +58,34 @@ class SettingsTest {
         assertEquals(Settings().outputLabel(), Settings(ocr = false).outputLabel())
     }
 
+    /**
+     * A settings file that is there but unreadable must be told apart from one that is absent
+     * (P4 part 1). Both fall back to the defaults, and the defaults put the library on internal
+     * storage — so a user whose scans are on a card or in a picked folder would otherwise be
+     * shown an empty library with no reason given. [Settings.read] says which case it was, and
+     * leaves the bad file exactly as it found it.
+     */
+    @Test
+    fun anUnreadableFileIsToldApartFromAMissingOne() {
+        val missing = File(temp.root, "missing.json")
+        assertEquals(Settings.Read(Settings(), false), Settings.read(missing))
+
+        val bad = File(temp.root, "bad.json")
+        bad.writeText("{\"jpeg_quality\": 4")
+        val read = Settings.read(bad)
+        assertEquals(Settings(), read.settings)
+        assertTrue(read.unreadable)
+        assertEquals(LibraryLocation.Internal, read.settings.library)
+        // The evidence of what went wrong is kept: reading never rewrites the file.
+        assertEquals("{\"jpeg_quality\": 4", bad.readText())
+
+        val good = File(temp.root, "good.json")
+        Settings(jpegQuality = 42).save(good)
+        val readGood = Settings.read(good)
+        assertEquals(42, readGood.settings.jpegQuality)
+        assertTrue(!readGood.unreadable)
+    }
+
     @Test
     fun optionsJsonForTheEngine() {
         val o = JSONObject(Settings().optionsJson())

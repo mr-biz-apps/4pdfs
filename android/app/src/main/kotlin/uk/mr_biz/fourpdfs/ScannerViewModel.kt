@@ -14,6 +14,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -59,7 +60,9 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
     private val settingsFile = File(filesDir, "settings.json")
     private val libraryThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
-    var settings by mutableStateOf(Settings.load(settingsFile))
+    private val settingsRead = Settings.read(settingsFile)
+
+    var settings by mutableStateOf(settingsRead.settings)
         private set
     var entries by mutableStateOf<List<ScanEntry>>(emptyList())
         private set
@@ -87,8 +90,55 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
     private var library: Library? = null
     private var exportingId: String? = null
 
+    /**
+     * The cache copy handed to the document picker, held here rather than on the activity: the
+     * activity is recreated by a rotation, by the move between phone and DeX and by the system
+     * reclaiming memory, and a field on it is gone by the time the picker's result arrives. The
+     * view model outlives all three, so the export survives them (P4 part 3).
+     */
+    var pendingExport: File? = null
+        private set
+
+    /**
+     * Settings are saved one at a time, newest value last. The JPEG quality slider used to
+     * launch a coroutine per tick, every one of them writing and renaming the same
+     * `settings.json.tmp`; a conflated channel drained by a single coroutine keeps one write in
+     * flight and drops every superseded value, so the value the user settled on is the value on
+     * disk (P4 part 1).
+     */
+    private val settingsToSave = Channel<Settings>(Channel.CONFLATED)
+
     init {
         viewModelScope.launch(libraryThread) { openLibrary() }
+        viewModelScope.launch(Dispatchers.IO) {
+            for (toSave in settingsToSave) {
+                try {
+                    toSave.save(settingsFile)
+                } catch (e: Exception) {
+                    Log.w(TAG, "could not save settings", e)
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) { sweepExportCache() }
+    }
+
+    /**
+     * Delete export copies left in the cache by an earlier run (P4 part 2). The process can be
+     * killed between writing the copy and the picker's result, and nothing else would ever
+     * remove it; our privacy policy says Discard deletes a scan, so no copy of a discarded scan
+     * may outlive it. Safe at startup: nothing is in flight in a process that has just begun.
+     */
+    private fun sweepExportCache() {
+        val stale = cacheDir.listFiles { f -> f.isFile && f.name.startsWith("export-") && f.name.endsWith(".pdf") }
+        stale?.forEach {
+            if (!it.delete()) Log.w(TAG, "stale export copy ${it.name} could not be deleted")
+        }
+    }
+
+    /** The cache copy of one scan's export, deleted wherever the export ends (P4 part 2). */
+    private fun deleteExportCopy(id: String) {
+        val file = File(cacheDir, "export-$id.pdf")
+        if (file.exists() && !file.delete()) Log.w(TAG, "export copy ${file.name} could not be deleted")
     }
 
     private fun str(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
@@ -120,8 +170,16 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) {
             entries = lib.entries.toList()
             libraryLabel = lib.store.label
-            status = message ?: if (lib.entries.isEmpty()) str(R.string.status_ready)
-            else str(R.string.status_library_count, lib.entries.size)
+            // A settings file that is there but unreadable says so first and says it plainly:
+            // the defaults put the library back on internal storage, and a user whose scans are
+            // on a card or in a picked folder would otherwise see an empty library and no reason
+            // for it (P4 part 1). The file itself is left exactly as it is.
+            status = when {
+                settingsRead.unreadable -> str(R.string.status_settings_unreadable)
+                message != null -> message
+                lib.entries.isEmpty() -> str(R.string.status_ready)
+                else -> str(R.string.status_library_count, lib.entries.size)
+            }
         }
     }
 
@@ -255,7 +313,9 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
         val updated = change(settings)
         if (updated == settings) return
         settings = updated
-        viewModelScope.launch(Dispatchers.IO) { updated.save(settingsFile) }
+        // Conflated: never fails, never blocks, and a value still waiting is replaced rather
+        // than queued, so a burst of changes costs one write of the last one.
+        settingsToSave.trySend(updated)
     }
 
     // ---- scanning ------------------------------------------------------------------------
@@ -605,7 +665,10 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                 file.writeBytes(lib.pdf(id))
                 exportingId = id
                 publish(lib, str(R.string.status_choose_destination), busyNow = true)
-                withContext(Dispatchers.Main) { launch(file, name) }
+                withContext(Dispatchers.Main) {
+                    pendingExport = file
+                    launch(file, name)
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "prepare export failed", e)
                 publish(lib, str(R.string.status_export_failed, e.message ?: ""))
@@ -613,11 +676,27 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Every way an export ends comes through here — saved, failed, cancelled, no picker at all
+     * — so this is where the cache copy goes (P4 part 2). Our privacy policy says Discard
+     * deletes a scan; a copy left in the cache would make that untrue for anyone who exported
+     * first.
+     */
     fun exportFinished(success: Boolean, message: String) {
         val id = exportingId
         exportingId = null
+        val copy = pendingExport
+        pendingExport = null
         busy = false
         status = message
+        viewModelScope.launch(Dispatchers.IO) {
+            if (copy != null && copy.exists() && !copy.delete()) {
+                Log.w(TAG, "export copy ${copy.name} could not be deleted")
+            }
+            // Belt and braces: the copy is named after the scan, so it can be found again even
+            // if the file this export was handed has been lost.
+            if (id != null) deleteExportCopy(id)
+        }
         if (success && id != null && settings.originals == OriginalsPolicy.UntilExport) {
             removeOriginals(id)
         }
@@ -653,6 +732,9 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(libraryThread) {
             val lib = library ?: return@launch
             lib.remove(id)
+            // The scan's export copy goes with it, so a crash between an export and its
+            // cleanup cannot leave a complete copy of a discarded document behind (P4 part 2).
+            deleteExportCopy(id)
             publish(lib, str(R.string.status_discarded))
         }
     }

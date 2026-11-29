@@ -44,8 +44,6 @@ class MainActivity : ComponentActivity() {
     /** Scanner intent creation, OCR and the export copy: never on the main thread. */
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
 
-    private var pendingExport: File? = null
-
     /**
      * The attribution lists, read once and only when first asked for. Over a megabyte of raw
      * resource is not work to do at startup for a screen most runs never open, and not work to
@@ -388,23 +386,33 @@ class MainActivity : ComponentActivity() {
 
     // ---- export --------------------------------------------------------------------------
 
+    /**
+     * The file handed to the picker lives on the view model, not here (P4 part 3). It used to
+     * be a field of this activity, and the activity does not survive a rotation, the move
+     * between phone and DeX, or the system reclaiming memory while the picker is in front: the
+     * result then arrived with nothing to copy, the export was reported as cancelled, and the
+     * user was left with the 0-byte document the picker had already created for them.
+     */
     private fun startExport(id: String) {
-        vm.prepareExport(id) { file, name ->
-            pendingExport = file
+        vm.prepareExport(id) { _, name ->
             try {
                 exportLauncher.launch(name)
             } catch (e: Exception) {
                 Log.e(TAG, "no document picker", e)
-                pendingExport = null
                 vm.exportFinished(false, getString(R.string.status_no_picker, e.message ?: ""))
             }
         }
     }
 
     private fun onExportTarget(uri: Uri?) {
-        val source = pendingExport
-        pendingExport = null
-        if (uri == null || source == null || !source.isFile) {
+        val source = vm.pendingExport
+        if (uri == null) {
+            // The user backed out: the picker created nothing, so there is nothing to tidy.
+            vm.exportFinished(false, getString(R.string.status_export_cancelled))
+            return
+        }
+        if (source == null || !source.isFile) {
+            removeUnwrittenDestination(uri)
             vm.exportFinished(false, getString(R.string.status_export_cancelled))
             return
         }
@@ -417,9 +425,45 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { vm.exportFinished(true, message) }
             } catch (e: Exception) {
                 Log.e(TAG, "export failed", e)
+                removeUnwrittenDestination(uri)
                 runOnUiThread { vm.exportFinished(false, getString(R.string.status_export_failed, e.message ?: "")) }
             }
         }
+    }
+
+    /**
+     * Remove the document the picker created when nothing was written into it. `CreateDocument`
+     * makes the file before this app ever sees the result, so a failed export otherwise leaves
+     * an empty PDF exactly where the user asked for their scan.
+     *
+     * Only an empty document is removed. The stream above is opened `"wt"`, so a copy that died
+     * part way through has already truncated whatever was there, and deleting the remains of
+     * someone else's file on a guess would be the worse mistake of the two. A failure that
+     * leaves bytes behind keeps them, and the status line says the export failed.
+     */
+    private fun removeUnwrittenDestination(uri: Uri) {
+        try {
+            if (sizeOf(uri) != 0L) return
+            if (!DocumentsContract.deleteDocument(contentResolver, uri)) {
+                Log.w(TAG, "the empty export destination $uri could not be deleted")
+            }
+        } catch (e: Exception) {
+            // Some providers refuse deletion (read-only trees, a provider without
+            // FLAG_SUPPORTS_DELETE). Nothing more can be done from here, and an empty file is
+            // not worth failing the message the user is about to read.
+            Log.w(TAG, "the empty export destination $uri could not be deleted", e)
+        }
+    }
+
+    /** The size of a document, or -1 when the provider will not say. */
+    private fun sizeOf(uri: Uri): Long {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val i = c.getColumnIndex(OpenableColumns.SIZE)
+                if (i >= 0 && !c.isNull(i)) return c.getLong(i)
+            }
+        }
+        return -1L
     }
 
     private fun displayName(uri: Uri): String {

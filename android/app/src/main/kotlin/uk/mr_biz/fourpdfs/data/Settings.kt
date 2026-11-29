@@ -147,6 +147,14 @@ data class Settings(
         }
     }
 
+    /**
+     * What [Settings.read] found: the settings to use, and whether the file was there but
+     * could not be read. The caller needs the two apart, because falling back to defaults
+     * silently moves a library that is on a card or in a picked folder back to internal
+     * storage.
+     */
+    data class Read(val settings: Settings, val unreadable: Boolean)
+
     companion object {
         inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
             enumValues<E>().firstOrNull { it.name == name } ?: default
@@ -181,12 +189,20 @@ data class Settings(
             )
         }
 
-        /** Load from [file], falling back to defaults when missing or unreadable. */
-        fun load(file: File): Settings =
+        /**
+         * Load from [file], falling back to defaults when missing or unreadable, and saying
+         * which. The fallback is kept deliberately: refusing to start is worse. Nothing here
+         * rewrites a file it could not read — a corrupt file is the only evidence of what went
+         * wrong, and the only writer is the view model, when the user changes a setting.
+         */
+        fun read(file: File): Read =
             try {
-                if (file.isFile) fromJson(JSONObject(file.readText())) else Settings()
+                if (file.isFile) Read(fromJson(JSONObject(file.readText())), false) else Read(Settings(), false)
             } catch (e: Exception) {
-                Settings()
+                Read(Settings(), file.isFile)
             }
+
+        /** Load from [file], falling back to defaults when missing or unreadable. */
+        fun load(file: File): Settings = read(file).settings
     }
 }

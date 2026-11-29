@@ -27,6 +27,10 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -196,10 +200,21 @@ private fun OutputCards(settings: Settings, onChange: ((Settings) -> Settings) -
         ) { v -> onChange { it.copy(imageMode = v) } }
         if (settings.imageMode != ImageMode.BlackWhite) {
             Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.jpeg_quality, settings.jpegQuality), style = MaterialTheme.typography.bodyMedium)
+            // The drag is the UI's own until the finger lifts (P4 part 1). This used to save on
+            // every tick: one drag across the range was dozens of writes of settings.json, and
+            // a settings file left malformed loses the user's library location without a word.
+            // The label follows the finger, so the slider feels no different.
+            var dragging by remember { mutableStateOf<Float?>(null) }
+            val shown = dragging?.toInt()?.coerceIn(20, 95) ?: settings.jpegQuality
+            Text(stringResource(R.string.jpeg_quality, shown), style = MaterialTheme.typography.bodyMedium)
             Slider(
-                value = settings.jpegQuality.toFloat(),
-                onValueChange = { v -> onChange { it.copy(jpegQuality = v.toInt().coerceIn(20, 95)) } },
+                value = dragging ?: settings.jpegQuality.toFloat(),
+                onValueChange = { v -> dragging = v },
+                onValueChangeFinished = {
+                    val chosen = dragging?.toInt()?.coerceIn(20, 95)
+                    dragging = null
+                    if (chosen != null) onChange { it.copy(jpegQuality = chosen) }
+                },
                 valueRange = 20f..95f,
             )
         }

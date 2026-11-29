@@ -126,8 +126,8 @@ android {
         applicationId = "uk.mr_biz.fourpdfs"
         minSdk = rustMinSdk
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.3.5"
+        versionCode = 9
+        versionName = "0.3.6"
         ndk {
             abiFilters += rustAbis
         }
