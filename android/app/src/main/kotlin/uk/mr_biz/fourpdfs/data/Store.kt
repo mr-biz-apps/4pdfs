@@ -77,14 +77,27 @@ class FileStore(private val root: File, override val label: String) : Store {
 
     /**
      * `File.delete` and `deleteRecursively` report failure by returning false and nothing
-     * else. This used to ignore both, so a removal the file system refused looked exactly
-     * like one that worked: on the internal library, the default, Discard said "Discarded"
-     * with the PDF still on disk and the scan back at the next open (P7, measured). A
-     * recursive delete that fails part way has still removed what it could.
+     * else, so both results are checked: a removal the file system refused must not look like
+     * one that worked. A recursive delete that fails part way has still removed what it could.
+     *
+     * **A file takes its own temporary with it.** [write] fills `<name>.tmp` and renames it;
+     * a write that failed part way, a full disk above all, leaves that temporary beside the
+     * file, holding part of what was being written. When the file is removed its temporary
+     * goes too, or Discard would leave much of a PDF the user had just been told was deleted.
+     * Only `<name>.tmp` for this file's own name, and only when the file itself is there and
+     * is a file: a directory has none, and an absent name is answered as gone with nothing
+     * touched. It goes **first**, and if it cannot be removed the file is left and this
+     * throws, so that a scan whose removal failed is still whole and can be discarded again.
      */
     override fun remove(path: String) {
         val file = resolve(path)
         if (!file.exists()) return
+        if (file.isFile) {
+            val temporary = File(file.parentFile, file.name + ".tmp")
+            if (temporary.isFile && (!temporary.delete() || temporary.exists())) {
+                throw IOException("$path: its temporary could not be removed from $label")
+            }
+        }
         val deleted = if (file.isDirectory) file.deleteRecursively() else file.delete()
         if (!deleted || file.exists()) throw IOException("$path: could not remove from $label")
     }

@@ -7,7 +7,10 @@ import uk.mr_biz.fourpdfs.DocumentScanner
 
 class PageLimitTest {
     private val mib = 1024L * 1024L
-    private val capture = PageLimit.RIG_CAPTURE_BYTES
+    private val capture = PageLimit.ASSUMED_CAPTURE_BYTES
+
+    /** The one capture size that has been measured: the emulator's own test page. */
+    private val emulatorPage = 802_535L
 
     @Test
     fun aLargeHeapIsHeldToTheScannersOwnMaximum() {
@@ -33,18 +36,26 @@ class PageLimitTest {
 
     @Test
     fun aMiddlingHeapGivesThePagesThatFit() {
-        // The emulator this was measured on: a 192 MB limit, where 170 pages built at the
-        // default output and 180 did not. The limit is well under both.
-        assertEquals(62, PageLimit.forHeap(192 * mib, capture))
-        assertEquals(83, PageLimit.forHeap(256 * mib, capture))
-        assertEquals(167, PageLimit.forHeap(512 * mib, capture))
+        // What the app allows, with a capture taken to be 1.2 MiB: above every one of the 47
+        // read off a real phone (the largest was 1,125,497 bytes).
+        assertEquals(1_258_291L, capture)
+        assertTrue(capture > 1_125_497L)
+        assertEquals(40, PageLimit.forHeap(192 * mib, capture))
+        assertEquals(53, PageLimit.forHeap(256 * mib, capture))
+        assertEquals(106, PageLimit.forHeap(512 * mib, capture))
+        // What the same arithmetic gives for the emulator's measured page, on its 192 MB
+        // limit, where 170 pages built at the default output and 180 did not.
+        assertEquals(62, PageLimit.forHeap(192 * mib, emulatorPage))
+        assertEquals(83, PageLimit.forHeap(256 * mib, emulatorPage))
+        assertEquals(167, PageLimit.forHeap(512 * mib, emulatorPage))
         // What it allows fits: the pages at the multiplier are never more than the heap.
         for (heapMib in listOf(64L, 128L, 192L, 256L, 384L, 512L, 1024L)) {
             val pages = PageLimit.forHeap(heapMib * mib, capture)
             assertTrue("$heapMib MB", pages * PageLimit.HEAP_PER_CAPTURE * capture <= heapMib * mib || pages == PageLimit.MIN)
         }
         // Larger captures mean fewer pages, never more.
-        assertEquals(31, PageLimit.forHeap(192 * mib, 2 * capture))
+        assertEquals(31, PageLimit.forHeap(192 * mib, 2 * emulatorPage))
+        assertEquals(53, PageLimit.forHeap(512 * mib, 2 * capture))
         assertTrue(PageLimit.forHeap(192 * mib, 3_000_000) <= PageLimit.forHeap(192 * mib, 1_000_000))
     }
 

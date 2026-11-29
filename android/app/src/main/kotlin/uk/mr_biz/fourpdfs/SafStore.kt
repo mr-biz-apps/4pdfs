@@ -16,6 +16,9 @@ class SafStore(private val resolver: ContentResolver, private val tree: Uri) {
 
     companion object {
         private const val TAG = "SafStore"
+
+        /** How much of a document is read at a time when it is compared with the bytes in hand. */
+        private const val COMPARE_CHUNK = 64 * 1024
         private val COLUMNS = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -76,10 +79,46 @@ class SafStore(private val resolver: ContentResolver, private val tree: Uri) {
     fun read(path: String): ByteArray? {
         val child = find(path) ?: return null
         return try {
-            resolver.openInputStream(docUri(child.id))?.use { it.readBytes() }
+            resolver.openInputStream(docUri(child.id))?.use { whole(it) }
         } catch (e: Exception) {
             Log.w(TAG, "read $path failed", e)
             null
+        }
+    }
+
+    /**
+     * Everything left in [input], **in one array of the document's own size** when the
+     * stream says how much there is to come, which a document that is a file does.
+     * `readBytes()` fills a buffer and then copies it out, so it needs the document twice
+     * over at its peak, and a PDF of more than about half the heap could not be read at all.
+     *
+     * What the stream says is not trusted: a document that turns out longer is read to its
+     * real end, one that turns out shorter is cut to what arrived, and a stream that says
+     * nothing is read the ordinary way.
+     */
+    private fun whole(input: java.io.InputStream): ByteArray {
+        val promised = try {
+            input.available()
+        } catch (e: java.io.IOException) {
+            0
+        }
+        if (promised <= 0) return input.readBytes()
+        var bytes = ByteArray(promised)
+        var have = 0
+        while (true) {
+            if (have == bytes.size) {
+                val next = input.read()
+                if (next < 0) return bytes // exactly what was promised
+                // Longer than promised: make room and carry on.
+                val room = maxOf(bytes.size / 2, DEFAULT_BUFFER_SIZE).coerceAtMost(Int.MAX_VALUE - 8 - bytes.size)
+                if (room <= 0) throw java.io.IOException("document too large to read whole")
+                bytes = bytes.copyOf(bytes.size + room)
+                bytes[have++] = next.toByte()
+                continue
+            }
+            val n = input.read(bytes, have, bytes.size - have)
+            if (n < 0) return bytes.copyOf(have) // shorter than promised
+            have += n
         }
     }
 
@@ -135,9 +174,31 @@ class SafStore(private val resolver: ContentResolver, private val tree: Uri) {
     /** Whether the provider says it offers every bit of [wanted] on [id]. Unreadable is no. */
     private fun offers(id: String, wanted: Int): Boolean = flags(id)?.let { it and wanted == wanted } ?: false
 
+    /**
+     * Whether the document at [uri] holds exactly [data]: the same bytes and the same number
+     * of them. It is compared as it is read, a chunk at a time, and stops at the first
+     * difference, so nothing the size of the document is allocated: reading it whole to
+     * compare it needed a second copy of a PDF that may already fill most of the heap.
+     * Null stream is no. Throws what the provider throws.
+     */
+    private fun sameBytes(uri: Uri, data: ByteArray): Boolean {
+        val input = resolver.openInputStream(uri) ?: return false
+        input.use {
+            val chunk = ByteArray(COMPARE_CHUNK)
+            var at = 0
+            while (true) {
+                val n = it.read(chunk)
+                if (n < 0) return at == data.size
+                if (n > data.size - at) return false // longer than the bytes in hand
+                for (i in 0 until n) if (chunk[i] != data[at + i]) return false
+                at += n
+            }
+        }
+    }
+
     /** Whether [child] holds exactly [data]. Unreadable is no. */
     private fun holds(child: Child, data: ByteArray): Boolean = try {
-        resolver.openInputStream(docUri(child.id))?.use { it.readBytes() }?.contentEquals(data) == true
+        sameBytes(docUri(child.id), data)
     } catch (e: Exception) {
         false
     }
@@ -217,6 +278,7 @@ class SafStore(private val resolver: ContentResolver, private val tree: Uri) {
      *  S3  the temporary cannot be renamed -> D2, then R1     OLD, then F1-F3
      *  S4  fill returns false or throws -> D2                 OLD
      *  S5  the read-back fails, differs or throws -> D2       OLD
+     *      (an Error in S4 or S5 -> D2, then it is rethrown)  OLD
      *      (if D2 itself fails in S3-S5)                      OLD + a stray TMP, swept on the
      *                                                         next success
      * commit (D1 is attempted; from here only settle decides)
@@ -282,11 +344,16 @@ class SafStore(private val resolver: ContentResolver, private val tree: Uri) {
             return overwriteInPlace(existing, name, data)                              // S3
         }
         val staged = try {
-            fill(tmpUri, data) &&
-                resolver.openInputStream(tmpUri)?.use { it.readBytes() }?.contentEquals(data) == true
-        } catch (e: Exception) {
+            fill(tmpUri, data) && sameBytes(tmpUri, data)
+        } catch (e: Throwable) {
+            // `Throwable`, so that an `Error` (out of memory, above all) does not step past D2
+            // and leave the whole new document in the folder under the temporary name. The
+            // old document has not been touched. An `Error` is not this function's to
+            // swallow: once the temporary is dropped it goes on up to whoever can say it.
             Log.w(TAG, "write $name: the temporary document could not be written", e)
-            false
+            dropUnusedTemporary(tmpUri, name)                                          // D2
+            if (e is Error) throw e
+            return false                                                               // S4, S5
         }
         if (!staged) {
             dropUnusedTemporary(tmpUri, name)                                          // D2
@@ -417,22 +484,39 @@ class SafStore(private val resolver: ContentResolver, private val tree: Uri) {
     /**
      * Remove a file or a directory with its contents; absent is success.
      *
-     * **A folder that cannot be listed is not an absent file.** This used to look the path up
-     * with [find], which answers null both when the document is not there and when the folder
-     * will not list, and took null for "nothing to remove": with access to the folder lost,
-     * every removal reported success and Discard said "Discarded" with all three files still
-     * there (P7, measured). It walks the path itself now and returns false when it cannot tell.
+     * **A folder that cannot be listed is not an absent file.** A path is walked segment by
+     * segment and false is returned when a listing fails: "cannot tell" must never be read
+     * as "nothing to remove", or Discard would report success with every file still there.
+     *
+     * **A file takes its own temporaries with it.** A write that failed part way may have
+     * left the document's whole content beside it under a temporary name ([replace]: a stray
+     * TMP); when the document is removed those are removed too, or Discard would leave a
+     * complete copy of a scan the user had just been told was deleted. Only documents that
+     * [isTemporaryFor] recognises as temporaries **of this document's own name**, in its own
+     * folder, and only when the document itself is there and is a file. This is not a sweep
+     * of the folder for things that look like ours: the name comes from the one document
+     * being removed. They go **first**, and if one cannot be removed the document is left
+     * and the answer is false, so that a scan whose removal failed is still whole, still
+     * listed, and can be discarded again.
      */
     fun remove(path: String): Boolean {
         return try {
             var parent = rootId()
             var found: Child? = null
+            var beside: List<Child> = emptyList()
             for (segment in segments(path)) {
                 val listed = children(parent) ?: return false    // cannot tell: not removed
                 found = listed.firstOrNull { it.name == segment } ?: return true    // absent
+                beside = listed
                 parent = found.id
             }
             val target = found ?: return false    // an empty path names nothing to remove
+            if (!target.isDir) {
+                for (other in beside) {
+                    if (other.isDir || other.id == target.id || !isTemporaryFor(target.name, other.name)) continue
+                    if (!DocumentsContract.deleteDocument(resolver, docUri(other.id))) return false
+                }
+            }
             DocumentsContract.deleteDocument(resolver, docUri(target.id))
         } catch (e: Exception) {
             Log.w(TAG, "remove $path failed", e)

@@ -60,34 +60,70 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
         private const val TAG = "ScannerViewModel"
 
         /**
-         * The ids of the scans being written right now, **by any view model in this
-         * process** (P5 part 3). An id goes in before its first capture is written and comes
-         * out when that scan ends, however it ends ([writing]).
+         * The ids of the scans being written or moved right now, **by any view model in this
+         * process**, each with the number of holders it has. An id is held from before the
+         * first file under it is written until that work has ended, however it ends
+         * ([writing], [moving]).
          *
          * It is here, and not on the instance, because the library thread is not what it
          * looks like: there is one **per view model**, not one per process. An activity
          * started by a `fourpdfs://` address or a launcher shortcut is finished by Back, its
          * view model is cleared, and the work already on its library thread runs on to the
          * end; the next start makes a second view model with a second thread in the same
-         * process (measured: two library threads at work at once in one pid). So "library
-         * work runs on one thread" says nothing about a scan another view model is half way
-         * through, and the sweep of unfinished scans reads this set instead of inferring
-         * anything from where control is. A process that died mid-scan starts with the set
-         * empty, which is right: what it left is then an orphan.
+         * process. So "library work runs on one thread" says nothing about a scan or a move
+         * another view model is half way through, and the sweep of unlisted scans reads this
+         * instead of inferring anything from where control is. A process that died part way
+         * starts with it empty, which is right: what it left is then an orphan.
+         *
+         * **Keyed by id, not by store.** A scan has the same id wherever it is stored, and a
+         * move writes it in one store while it still stands in another; the sweep may be
+         * looking at either. One registration covers both, and can only make the sweep skip
+         * more, never less.
+         *
+         * **Counted, not a set.** Two view models can hold the same id at once — both moving
+         * the same library — and the first to finish must not release it for the other.
          */
-        private val scansBeingWritten: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private val scansBeingWritten = ConcurrentHashMap<String, Int>()
+
+        private fun hold(id: String) {
+            scansBeingWritten.merge(id, 1, Int::plus)
+        }
+
+        private fun release(id: String) {
+            scansBeingWritten.computeIfPresent(id) { _, holders -> if (holders <= 1) null else holders - 1 }
+        }
     }
 
     /**
-     * Run [block], which writes the scan [id], with the id in [scansBeingWritten] from before
-     * its first write until it has ended, by returning or by throwing.
+     * Run [block], which writes the scan [id], with the id held in [scansBeingWritten] from
+     * before its first write until it has ended, by returning or by throwing.
      */
     private inline fun <T> writing(id: String, block: () -> T): T {
-        scansBeingWritten.add(id)
+        hold(id)
         try {
             return block()
         } finally {
-            scansBeingWritten.remove(id)
+            release(id)
+        }
+    }
+
+    /**
+     * Run [block], which moves the scans [ids] from one store to another, with every one of
+     * them held in [scansBeingWritten] for the whole of it, by returning or by throwing.
+     *
+     * A move copies each scan's PDF before its sidecar, and then removes the scan from the old
+     * place PDF first. In either store there are moments when a scan being moved has one of
+     * the two without the other, which is exactly what the sweep takes for a scan that cannot
+     * be shown. A sweep that met a move at such a moment would remove the PDF just copied,
+     * and the move, having checked each file as it wrote it, would go on to empty the old
+     * place: the scan would be gone from both.
+     */
+    private inline fun <T> moving(ids: List<String>, block: () -> T): T {
+        ids.forEach(::hold)
+        try {
+            return block()
+        } finally {
+            ids.forEach(::release)
         }
     }
 
@@ -233,7 +269,7 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Library thread. Remove what scans that never finished left in the library just opened
+     * Library thread. Remove what is left of scans the library will never show, in the one just opened
      * (`sweepOrphans` has the rules, and declines a picked folder). Here and nowhere else:
      * [reread] opens a library too, from `catch` blocks, and a failure path is the last place
      * to delete from. Silent to the user; one log line when it removed anything, one when the
@@ -241,10 +277,11 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun sweepUnfinished(lib: Library) {
         try {
-            val removed = lib.sweepOrphans { it in scansBeingWritten }
-            if (removed > 0) Log.i(TAG, "removed the captures of $removed unfinished scan(s) from ${lib.store.label}")
+            // `containsKey`, spelled out: on a ConcurrentHashMap `in` asks about the values.
+            val removed = lib.sweepOrphans { scansBeingWritten.containsKey(it) }
+            if (removed > 0) Log.i(TAG, "removed what was left of $removed unlisted scan(s) from ${lib.store.label}")
         } catch (e: Exception) {
-            Log.w(TAG, "unfinished scans in ${lib.store.label} not swept: the store could not answer", e)
+            Log.w(TAG, "unlisted scans in ${lib.store.label} not swept: the store could not answer", e)
         }
     }
 
@@ -363,7 +400,7 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
             val lib = library ?: return@launch
             try {
                 val target = makeStore(location)
-                val moved = lib.moveTo(target)
+                val moved = moving(lib.entries.map { it.id }) { lib.moveTo(target) }
                 withContext(Dispatchers.Main) { updateSettings { it.copy(library = location) } }
                 openLibrary()
                 withContext(Dispatchers.Main) {
@@ -451,7 +488,7 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
         // `maxMemory` is the limit the failing allocation is checked against: the heap growth
         // limit, since the manifest does not ask for a large heap. `ActivityManager.memoryClass`
         // is the same figure in whole megabytes, and `largeMemoryClass` does not apply.
-        scanPageLimit = PageLimit.forHeap(Runtime.getRuntime().maxMemory(), PageLimit.RIG_CAPTURE_BYTES)
+        scanPageLimit = PageLimit.forHeap(Runtime.getRuntime().maxMemory(), PageLimit.ASSUMED_CAPTURE_BYTES)
         busy = true
         status = str(R.string.status_scanning)
     }
@@ -465,8 +502,8 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
      * The scanner's pages, [sources] in order, become a scan. Each page is read and written
      * into the library under the new scan's id on its own, and its copy in the cache
      * deleted, so a long scan is never held in memory whole; OCR then reads them back one at
-     * a time. If anything after that fails, the captures stay stored under the id until the
-     * library is next opened, when `sweepOrphans` removes them; in a picked folder they stay.
+     * a time. If anything after that fails, what was stored under the id is removed again
+     * there and then ([removeUnfinished]).
      */
     fun storeCaptured(sources: List<Uri>, ocr: Boolean) {
         viewModelScope.launch(libraryThread) {
@@ -533,8 +570,15 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                 val now = System.currentTimeMillis() / 1000
                 val id = lib.newId(now)
                 val (entry, rawStatus) = writing(id) {
-                    pages.forEachIndexed { i, page -> lib.store.write(capturePath(id, i), page) }
-                    finishStored(lib, id, pages.size, ocrJson, now)
+                    try {
+                        pages.forEachIndexed { i, page -> lib.store.write(capturePath(id, i), page) }
+                        finishStored(lib, id, pages.size, ocrJson, now)
+                    } catch (e: CapturesNotCleared) {
+                        throw e // stored and listed: see [captureStreamed]
+                    } catch (e: Throwable) {
+                        removeUnfinished(lib, id)
+                        throw e
+                    }
                 }
                 publish(lib, str(R.string.status_scanned, entry.pdfPages, entry.words, entry.pdfBytes / 1024))
                 rawStatus?.let { withContext(Dispatchers.Main) { status = it } }
@@ -576,19 +620,55 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                     done = i + 1
                     stage?.invoke("page", "$i")
                 }
+                stage?.invoke("stored", "${sources.size}")
+                val ocrJson = DocumentScanner.ocr(sources.size, { lib.store.read(capturePath(id, it)) }, ocr)
+                stage?.invoke("ocr", "")
+                finishStored(lib, id, sources.size, ocrJson, now)
+            } catch (e: CapturesNotCleared) {
+                // Not a failed scan: it is stored and listed. Nothing is cleaned up.
+                throw e
             } catch (e: Throwable) {
-                // A failure part way used to leave every later page's copy in the cache for good:
-                // nothing else removes them (the startup sweep matches only `export-*.pdf`), and
-                // they are whole page images of a scan the user was told had failed (P5 part 4).
-                // "The rest" starts at the page that failed: it was read, not stored, and so not
-                // dropped. What is already stored under the id is not touched here.
+                // The scanner's copies not yet reached, from the page that failed onward: it
+                // was read, not stored, and so not dropped. Nothing else removes them (the
+                // startup sweep matches only `export-*.pdf`). None are left once the loop is done.
                 for (j in done until sources.size) dropCacheCopy(sources[j])
+                removeUnfinished(lib, id)
                 throw e
             }
-            stage?.invoke("stored", "${sources.size}")
-            val ocrJson = DocumentScanner.ocr(sources.size, { lib.store.read(capturePath(id, it)) }, ocr)
-            stage?.invoke("ocr", "")
-            finishStored(lib, id, sources.size, ocrJson, now)
+        }
+    }
+
+    /**
+     * Library thread. A scan failed: remove what it stored under [id], now, rather than leave
+     * it for the next time the library is opened — its captures, and its PDF and its sidecar
+     * if it got as far as writing either. A scan that fails between its PDF and its sidecar
+     * would otherwise leave a complete PDF that the library never shows; and when it fails
+     * because the storage is full, what is left is the part-written `<name>.tmp` that
+     * `FileStore.write` was filling, which for the PDF is most of the document.
+     *
+     * **Only when the scan is not listed** (`lib.get(id) == null`). A scan that reached the
+     * end of `Library.addStored` is listed, and what is under its id is the user's scan and
+     * perhaps the originals they chose to keep: none of it is touched here.
+     *
+     * **This runs on every store, a folder the user picked included, and `sweepOrphans` does
+     * not — the two are not to be made consistent.** The sweep decides by name, at a later
+     * time, what in a folder is ours, and in the user's own folder a name is not enough to go
+     * on. This decides nothing: [id] was made by this run a moment ago ([Library.newId] gives
+     * only an id that nothing in the store has), so what is under it is what this run wrote.
+     *
+     * Never throws: the caller is on its way out with the scan's real failure, and that is the
+     * one the user must be told. Each of the three is tried whatever became of the others;
+     * what cannot be removed is logged. On the app's own storage the sweep meets it at the
+     * next open, and in a picked folder it stays.
+     */
+    private fun removeUnfinished(lib: Library, id: String) {
+        if (lib.get(id) != null) return
+        for (name in listOf(id, "$id.pdf", "$id.pdf.tmp", "$id.json", "$id.json.tmp")) {
+            try {
+                lib.store.remove(name)
+            } catch (e: Throwable) {
+                Log.w(TAG, "$name of the failed scan $id could not be removed from ${lib.store.label}", e)
+            }
         }
     }
 
@@ -884,6 +964,31 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                     pendingExport = file
                     launch(file, name)
                 }
+            } catch (e: OutOfMemoryError) {
+                // An `Error`, not an `Exception`: the handler below does not see it, and with
+                // nothing else in its way it left this coroutine and ended the process (P11).
+                // Measured, both on a picked folder with a 62-page scan: a rebuild at Colour,
+                // quality 100, 300 dpi, which died where the write reads the new PDF back to
+                // compare it; and no rebuild at all, where reading a 105 MB PDF out of the
+                // folder to make the export copy was enough. The app was gone with no word.
+                //
+                // What does NOT arrive here: a rebuild whose pages fit and whose PDF does not.
+                // The engine reports that as a `RuntimeException` ("JNI call failed"), which
+                // the handler below has always caught (measured at 100 pages).
+                //
+                // Not widened to `Throwable`: the two cases say different things, and that
+                // would catch cancellation too. The pages and the PDF were locals of the `try`,
+                // so they are unreachable here and the lines below can allocate.
+                Log.e(
+                    TAG,
+                    "the export of $id (${lib.get(id)?.captures} capture(s)) ran out of memory; " +
+                        "the heap limit is ${Runtime.getRuntime().maxMemory() shr 20} MB",
+                    e,
+                )
+                // As below: a rebuild may have reached memory and not the store.
+                reread(lib)
+                // `publish` is what clears `busy`, exactly as in the handler below.
+                publish(lib, str(R.string.status_export_too_big))
             } catch (e: Exception) {
                 Log.e(TAG, "prepare export failed", e)
                 // A rebuild or a tidied name may have reached memory and not the store.

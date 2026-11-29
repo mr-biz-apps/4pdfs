@@ -6,6 +6,10 @@ import java.io.File
 /**
  * How scanned pixels become PDF page sizes. Sheets turn with the capture; a passport, card
  * or receipt is a page of its own size, or at true size on an A4 sheet (`placeOnA4`).
+ *
+ * [small] marks those three. The engine keeps the same list under the same name
+ * (`PageSize::small` in `crates/scan-jni/src/lib.rs`) and never splits a small document as
+ * a double page; the two lists must stay identical.
  */
 enum class PageSize(val small: Boolean) {
     A3(false), A4(false), A5(false), Letter(false), Passport(true), Card(true), Receipt(true),

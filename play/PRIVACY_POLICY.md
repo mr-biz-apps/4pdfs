@@ -2,7 +2,7 @@
 
 The published privacy policy is https://mr-biz.uk/4pdfs/privacy/ and its page source is
 `play/site/4pdfs/privacy/index.html`. This file is the readable working copy; the two must
-say the same. Read against the code of 0.3.8 (11) on 29 November 2026.
+say the same. Read against the code of 0.3.10 (13) on 29 November 2026.
 
 **Effective date:** 19 October 2026
 **Developer:** John Paul Bizeray, trading as Mr-Bizzy, United Kingdom

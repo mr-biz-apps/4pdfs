@@ -40,6 +40,9 @@
     <string name="status_saved">Saved %1$d KiB as %2$s</string>
     <string name="status_export_cancelled">Export cancelled</string>
     <string name="status_export_failed">Export failed: %1$s</string>
+    <!-- An export ran out of memory: reading the PDF out of the library, or rebuilding it under
+         new output settings. DRAFT like every string here. -->
+    <string name="status_export_too_big">That scan is too large to export on this device at these output settings. The scan itself is unchanged — try a lower quality, a lower resolution or greyscale in Settings, then export again.</string>
     <string name="status_no_picker">No file picker available: %1$s</string>
     <string name="status_scanner_unavailable">The document scanner is not available: %1$s</string>
     <string name="status_discarded">Discarded</string>
@@ -127,7 +130,7 @@
     <string name="card_page">Page: %1$s</string>
     <string name="page_follow_settings">As in Settings</string>
     <string name="split_spreads">Split double pages</string>
-    <string name="split_spreads_explained">A landscape capture with a text-free gutter (an open book) becomes two pages.</string>
+    <string name="split_spreads_explained">A landscape capture with a text-free gutter (an open book) becomes two pages. Passports, cards and receipts are never split.</string>
     <string name="card_image">Image</string>
     <string name="card_image_explained">How each page is stored in the PDF.</string>
     <string name="image_greyscale">Greyscale</string>

@@ -35,7 +35,7 @@ import java.io.File
  * adb -s emulator-5554 shell am instrument -w uk.mr_biz.fourpdfs.test/androidx.test.runner.AndroidJUnitRunner
  * ```
  *
- * The last line prints `OK (28 tests)`, or each failure with the folder it expected and the
+ * The last line prints `OK (41 tests)`, or each failure with the folder it expected and the
  * folder it found. `adb -s emulator-5554 uninstall uk.mr_biz.fourpdfs.test` takes the test
  * package off again.
  */
@@ -310,6 +310,84 @@ class SafStoreRouteTest {
         assertEquals(0, provider.called("renameDocument"))
     }
 
+    /** D2. The temporary reads back one byte longer than what was written. */
+    @Test
+    fun S5_theTemporaryReadsBackLonger_theOldDocumentStands() {
+        given()
+        FakeDocuments.readTamperFor = "$name.tmp"
+        FakeDocuments.readServes = { it + byteArrayOf(0) }
+        write(new, returns = false)
+        assertFolder(name to "OLD")
+        assertReturned()
+        assertEquals(1, provider.called("deleteDocument"))
+        assertEquals(0, provider.called("renameDocument"))
+    }
+
+    /** D2. One byte differs, far into a document several chunks long: the compare reaches it. */
+    @Test
+    fun S5_oneByteDiffersInALaterChunk_theOldDocumentStands() {
+        given(bigOld)
+        FakeDocuments.readTamperFor = "$name.tmp"
+        FakeDocuments.readServes = { stored -> stored.copyOf().also { it[150_000] = (it[150_000] + 1).toByte() } }
+        write(bigNew, returns = false)
+        assertFolder(name to "OLD")
+        assertReturned()
+        assertEquals(1, provider.called("deleteDocument"))
+        assertEquals(0, provider.called("renameDocument"))
+    }
+
+    /** D1. A document several chunks long, written and compared whole: nothing is cut at a chunk's edge. */
+    @Test
+    fun C2_aPlainOverwrite_ofADocumentSeveralChunksLong() {
+        given(bigOld)
+        for (size in listOf(65_536, 65_537, 131_072, 199_999)) {
+            val bytes = bigNew.copyOf(size)
+            assertTrue("$size bytes", store.write(name, bytes))
+            assertArrayEquals("$size bytes", bytes, File(root, name).readBytes())
+            assertEquals(listOf(name), root.list()!!.toList())
+        }
+        write(bigNew, returns = true)
+        assertFolder(name to "NEW")
+        assertReturned()
+    }
+
+    /**
+     * D2, on an `Error`. Reading the temporary back throws an `OutOfMemoryError`: the
+     * temporary is dropped all the same, the old document stands, and the error is not
+     * swallowed — it reaches the caller, who is the one able to say it.
+     */
+    @Test
+    fun S5_anErrorWhileReadingTheTemporaryBack_itIsDropped_andTheErrorGoesOnUp() {
+        given()
+        FakeDocuments.errorOnReadFor = "$name.tmp"
+        var thrown: Throwable? = null
+        try {
+            store.write(name, new)
+        } catch (e: Throwable) {
+            thrown = e
+        }
+        assertFolder(name to "OLD")
+        assertTrue("an OutOfMemoryError, not a false: $thrown", thrown is OutOfMemoryError)
+        assertEquals("D2 only", 1, provider.called("deleteDocument"))
+        assertEquals(0, provider.called("renameDocument"))
+    }
+
+    /** D2, on an `Error` from the write itself. */
+    @Test
+    fun S4_anErrorWhileWritingTheTemporary_itIsDropped_andTheErrorGoesOnUp() {
+        given()
+        FakeDocuments.errorOnWriteFor = "$name.tmp"
+        var thrown: Throwable? = null
+        try {
+            store.write(name, new)
+        } catch (e: Throwable) {
+            thrown = e
+        }
+        assertFolder(name to "OLD")
+        assertTrue("an OutOfMemoryError, not a false: $thrown", thrown is OutOfMemoryError)
+        assertEquals("D2 only", 1, provider.called("deleteDocument"))
+    }
+
     // ---- the temporary's name is the provider's to choose ----
 
     /**
@@ -536,5 +614,137 @@ class SafStoreRouteTest {
         assertFolder("$name.tmp" to "NEW")
         assertReturned()
         assertEquals("D1 only", 1, provider.called("deleteDocument"))
+    }
+
+    // ---- read: a document comes back whole, whatever its stream says of its length ----
+
+    @Test
+    fun read_aDocumentComesBackWhole() {
+        val sizes = listOf(0, 1, 8_191, 8_192, 8_193, 65_536, 200_000)
+        for (size in sizes) File(root, "doc-$size.pdf").writeBytes(bigNew.copyOf(size))
+        File(root, "scan-1").mkdir()
+        File(root, "scan-1/page-0.jpg").writeBytes(bigOld)
+        for (size in sizes) assertArrayEquals("$size bytes", bigNew.copyOf(size), store.read("doc-$size.pdf"))
+        assertArrayEquals(bigOld, store.read("scan-1/page-0.jpg"))
+        assertEquals(null, store.read("absent.pdf"))
+    }
+
+    /** The stream promises less than there is, or nothing: the document is still read to its end. */
+    @Test
+    fun read_whenTheStreamUnderstatesWhatIsToCome_theDocumentIsStillWhole() {
+        File(root, name).writeBytes(bigNew)
+        File(root, "small.json").writeBytes(new)
+        for (holding in listOf(0, 1, 100, 20_000)) {
+            FakeDocuments.readThroughPipeHolding = holding
+            assertArrayEquals("holding $holding", bigNew, store.read(name))
+            assertArrayEquals("holding $holding", new, store.read("small.json"))
+        }
+    }
+
+    @Test
+    fun read_whenTheDocumentCannotBeOpened_isNull() {
+        File(root, name).writeBytes(new)
+        FakeDocuments.readRefusedFor = name
+        assertEquals(null, store.read(name))
+    }
+
+    // ---- remove: a file takes its own temporaries with it ----
+
+    /** What the folder of a scan with strays beside it looks like, and its neighbours. */
+    private fun aScanWithStraysAndNeighbours() {
+        File(root, "scan-1.pdf").writeBytes(old)
+        File(root, "scan-1.json").writeBytes(old)
+        File(root, "scan-1").mkdir()
+        File(root, "scan-1/page-0.jpg").writeBytes(old)
+        // Temporaries of scan-1.pdf, under each name a provider was seen to give one.
+        File(root, "scan-1.pdf.tmp").writeBytes(new)
+        File(root, "scan-1.pdf.tmp.pdf").writeBytes(new)
+        File(root, "scan-1.pdf.tmp (1).pdf").writeBytes(new)
+        // Another scan, its own temporary, and files that are nobody's temporaries.
+        File(root, "scan-10.pdf").writeBytes(old)
+        File(root, "scan-10.pdf.tmp.pdf").writeBytes(new)
+        File(root, "scan-1.pdf.tmp.notes.txt").writeBytes(old)
+        File(root, "scan-1.pdf.bak").writeBytes(old)
+        File(root, "scan-1 (1).pdf").writeBytes(old)
+    }
+
+    @Test
+    fun remove_aFileTakesItsOwnTemporariesWithIt_andNothingElse() {
+        aScanWithStraysAndNeighbours()
+        assertTrue(store.remove("scan-1.pdf"))
+        assertFolder(
+            "scan-1.json" to "OLD",
+            "scan-1/" to "a folder", "scan-1/page-0.jpg" to "OLD",
+            "scan-10.pdf" to "OLD",
+            "scan-10.pdf.tmp.pdf" to "NEW",
+            "scan-1.pdf.tmp.notes.txt" to "OLD",
+            "scan-1.pdf.bak" to "OLD",
+            "scan-1 (1).pdf" to "OLD",
+        )
+        assertEquals("three temporaries and the document", 4, provider.called("deleteDocument"))
+        assertFalse(store.exists("scan-1.pdf"))
+    }
+
+    /** The whole of a Discard, in `Library.remove`'s order: captures, PDF, sidecar. */
+    @Test
+    fun remove_aScanDiscardedBesideANearNamesake_leavesTheOtherScanWhole() {
+        aScanWithStraysAndNeighbours()
+        File(root, "scan-10.json").writeBytes(old)
+        File(root, "scan-1.json.tmp").writeBytes(new)
+        assertTrue(store.remove("scan-1"))
+        assertTrue(store.remove("scan-1.pdf"))
+        assertTrue(store.remove("scan-1.json"))
+        assertFolder(
+            "scan-10.pdf" to "OLD",
+            "scan-10.json" to "OLD",
+            "scan-10.pdf.tmp.pdf" to "NEW",
+            "scan-1.pdf.tmp.notes.txt" to "OLD",
+            "scan-1.pdf.bak" to "OLD",
+            "scan-1 (1).pdf" to "OLD",
+        )
+    }
+
+    /** A temporary that cannot go stops the removal before the document: all of it is still there. */
+    @Test
+    fun remove_whenATemporaryCannotBeRemoved_theDocumentStays_andItSaysSo() {
+        aScanWithStraysAndNeighbours()
+        val before = folder()
+        FakeDocuments.deleteRefusedFor = "scan-1.pdf.tmp.pdf"
+        assertFalse(store.remove("scan-1.pdf"))
+        assertTrue("the document itself is not removed", File(root, "scan-1.pdf").exists())
+        assertTrue(File(root, "scan-1.pdf.tmp.pdf").exists())
+        // Tried again once it can: everything of scan-1.pdf goes.
+        FakeDocuments.reset()
+        assertTrue(store.remove("scan-1.pdf"))
+        assertEquals(before - setOf("scan-1.pdf", "scan-1.pdf.tmp", "scan-1.pdf.tmp.pdf", "scan-1.pdf.tmp (1).pdf"), folder())
+    }
+
+    @Test
+    fun remove_ofAFolder_orOfAnAbsentName_takesNoTemporaries() {
+        aScanWithStraysAndNeighbours()
+        // Named as a temporary of the FOLDER's name would be: a folder has none.
+        File(root, "scan-1.tmp").writeBytes(old)
+        File(root, "scan-1.tmp.pdf").writeBytes(old)
+        val before = folder()
+        assertTrue(store.remove("scan-1"))
+        assertEquals(before - setOf("scan-1/", "scan-1/page-0.jpg"), folder())
+        assertEquals(1, provider.called("deleteDocument"))
+
+        // Absent: success, and nothing touched, though temporaries of that name are there.
+        File(root, "scan-7.pdf.tmp.pdf").writeBytes(new)
+        val then = folder()
+        assertTrue(store.remove("scan-7.pdf"))
+        assertEquals(then, folder())
+        assertEquals(1, provider.called("deleteDocument"))
+    }
+
+    @Test
+    fun remove_whenTheFolderCannotBeListed_saysItCouldNot() {
+        aScanWithStraysAndNeighbours()
+        val before = folder()
+        FakeDocuments.queryThrows = true
+        assertFalse(store.remove("scan-1.pdf"))
+        FakeDocuments.queryThrows = false
+        assertEquals(before, folder())
     }
 }

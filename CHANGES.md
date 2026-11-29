@@ -12,19 +12,33 @@ Three parts per release, every time:
   not read stronger than its evidence, so where something was only reasoned about from the source,
   it says so.
 
-This file starts at 0.3.9. Earlier releases are described in the release notes under `play/`.
+This file starts at 0.3.10. Earlier releases are described in the release notes under `play/`.
 
 ---
 
-## 0.3.9 (12) — 29 November 2026
+## 0.3.10 (13) — 29 November 2026
 
-Everything since 0.3.5 (8), the previous released build. Versions 0.3.6, 0.3.7 and 0.3.8 were
-built and signed but never released: 0.3.6 was held because a review found it had made the
-picked-folder write worse than 0.3.5, 0.3.7 because its notes overstated what it had fixed, and
-0.3.8 because 0.3.9's fixes arrived before it was uploaded.
+Everything since 0.3.5 (8), the previous released build. Versions 0.3.6 to 0.3.9 were built and
+signed but never released, each superseded before it was uploaded: 0.3.6 because a review found it
+had made writing to a chosen folder worse than 0.3.5, 0.3.7 because its notes claimed more than it
+had fixed, 0.3.8 and 0.3.9 because further fixes arrived first. Five more rounds went into this
+one, four of which came from reviews of the published source.
 
 ### Fixed
 
+- **An export that ran out of memory closed the app.** It now says so and the scan is untouched.
+- **A scan that failed left nothing behind at the moment it failed**, rather than waiting until the
+  library was next opened — in a folder you chose as well, where before they stayed for good.
+- **A PDF or a scan record the library can never show is removed.** A scan that failed between
+  writing its PDF and writing its record left a complete, readable PDF that nothing in the app
+  could see or delete; so did a record whose own deletion was refused after its PDF had gone. What
+  a full storage leaves part-written goes too, and discarding a scan takes it.
+- **A library move can no longer lose a scan.** Clearing up after failed scans had been taught to
+  remove stray PDFs, and a move writes each scan's PDF a moment before its record — so a second
+  window opening the place a move was writing into could remove a PDF the move had just verified,
+  after which the move emptied the old place. Reproduced, then closed.
+- **Passports, cards and receipts are never split as double pages.** With *Split double pages* on,
+  a bank card was cut in two, and one with no readable text was halved down the middle every time.
 - **A scan that failed left its pages on your device with no way to see or remove them.** If the
   text recognition or the PDF build failed, the captured pages stayed on disk under an id the
   library would not list — no card, no *Discard*, no way to clear them short of clearing the app's
@@ -49,6 +63,16 @@ picked-folder write worse than 0.3.5, 0.3.7 because its notes overstated what it
   folder that cannot be read. The app now reports that the change did not take.
 - **An exported scan left a complete copy in the cache** that nothing deleted, which made the
   privacy policy's sentence about *Discard* untrue for anyone who exported before discarding.
+- **A large PDF could not be exported from a folder you chose, and the app closed trying.**
+  Reading a document back out of a chosen folder took about twice its size in memory, so anything
+  over roughly half of what the device allows failed — and the page limit permits a scan that large
+  at the heaviest output settings. Measured on a 192 MB allowance: 85 MB exported, 95 MB did not;
+  afterwards 186 MB does. A document is now read in one piece of its own size, and the check that a
+  written document matches is done in chunks instead of reading it whole again.
+- **A failed export to a folder you chose used to leave the whole PDF behind under a temporary
+  name**, silently — measured at 200 MB after two attempts. They are now removed when the write
+  fails, and discarding a scan takes any temporaries of its own PDF with it, which the privacy
+  policy's sentence about *Discard* requires.
 - **Exporting lost the file if the screen rotated**, leaving you with the empty file the system
   picker had already created.
 - **Renaming a scan rewrote its record on every keystroke** — in a chosen folder, a delete and
@@ -61,6 +85,10 @@ picked-folder write worse than 0.3.5, 0.3.7 because its notes overstated what it
 
 ### Deliberately left
 
+- **Reaching the page limit is silent.** When a scan reaches the most pages this device can build,
+  the scanner simply stops offering another page, with nothing to say why. The limit is passed to
+  Google's scanner, which decides how to present it, so saying so would mean saying it before the
+  scan starts.
 - **The page limit is an estimate and can be wrong in both directions.** It assumes a page of about
   800 KB, measured on an emulator rather than a phone camera. At the heaviest output settings
   (colour, quality 100, 300 dpi) it allows for a page about 28% larger than that; beyond that a
@@ -70,17 +98,16 @@ picked-folder write worse than 0.3.5, 0.3.7 because its notes overstated what it
   finished PDF does not, the failure happens inside the PDF engine and arrives without a cause, so
   it still reads "Could not build the PDF". Distinguishing it needs a change in the engine's
   bridge, not in the app.
-- **An export that has to rebuild a scan can end the app.** Rebuilding happens when a scan's
-  output settings have changed since it was made and its originals were kept; it loads every
-  original at once, and an out-of-memory error there is not caught. Found by review during this
-  release and fixed in the next, deliberately not folded in late.
 - **An export does not survive the app's process being stopped** while the system file picker is
   open. You are told the export was cancelled, and a file the picker had created is removed.
   Carrying it through would need the pending export to be saved and restored.
-- **Moving the library records the new location only after emptying the old one.** If the app is
-  stopped in that window the library opens empty while every scan sits safely at the new location,
-  unreferenced. Nothing is lost — each copy is verified at the target before anything is deleted —
-  but the app cannot find them, and the fix is ordered rather than rushed.
+- **Moving the library records the new location only after emptying the old one, and pressing Back
+  during a move is enough to meet it.** The move finishes — everything copied and checked, the old
+  place emptied — and then the line that saves the new location cannot run, so the library opens
+  empty while every scan sits whole at the new location. **Nothing is lost**: each copy is verified
+  at the target before anything at the source is deleted, and choosing that folder again in
+  Settings shows them all. But the app cannot find them by itself and nothing tells you to look.
+  Measured, by Back rather than by the app being stopped, which is how it was first described.
 - **A library move reports success even where it could not clear copies from the old location**,
   and does not carry across the pages of a scan that never finished.
 - **Unfinished scans are never cleared from a folder you chose.** It is your folder; a sweep by
@@ -104,23 +131,33 @@ picked-folder write worse than 0.3.5, 0.3.7 because its notes overstated what it
 
 ### Verified how
 
-- **Unit tests: 55, all passing**, counted from the test runner's own XML output on a clean run.
-  Fifteen were added in this release, covering the page-limit arithmetic at both of its limits and
-  on nonsense input, the cache-path check including symbolic links, and the unfinished-scan sweep
-  including the moment a scan finishes while the sweep is deciding.
-- **Instrumented tests: 28, all passing**, against a fake storage provider that can refuse to
+- **Unit tests: 67, all passing**, counted from the test runner's own XML output on a clean run —
+  twenty-seven more than the previous release. They cover the page-limit arithmetic at both of its
+  limits and on nonsense input, the cache-path check including symbolic links, and the
+  unfinished-scan clearing, including the moment a scan finishes while the clearing is deciding.
+- **Instrumented tests: 41, all passing** against a fake storage provider that can refuse to
   rename, keep or change a document's id across a rename, rename and then fail, finish a name
   differently from the one asked for, and fail part way through a write. They cover fifteen of the
-  seventeen routes through the chosen-folder write and every route on which a document is deleted.
-  Each was shown to fail against the older code before being trusted: restored whole, two earlier
-  versions of that file fail 16 and 15 of them, several leaving the folder empty — the scan
-  destroyed.
-- **Engine tests: 51, all passing.** Three more need a tool that was not installed on the build
-  machine and did not run.
-- **Measured on an emulator, with faults injected and then removed:** every fix above. The page
-  limit's figures come from walking the page count up until the build failed — 170 pages built,
-  180 did not — and from measuring the memory each output setting needs per page.
-- **Not measured on a phone at the time of writing.** The document scanner itself cannot run on the
-  build machine, so scans in those measurements went through a debug path that uses the same
-  storage code. The page limit reaching the real scanner, and the size of a real camera page, are
-  the two things still to be confirmed on hardware.
+  seventeen routes through the chosen-folder write and **every route on which a document is
+  deleted**. Each was shown to fail against the older code before being trusted: restored whole,
+  two earlier versions of that file fail 16 and 15 of them, several leaving the folder empty — the
+  scan destroyed.
+- **Engine tests: 56, all passing**, five of them new for the splitting fix. Three more need a tool
+  that was not installed on the build machine and did not run.
+- **Measured on emulators, with faults injected and then removed:** every fix above. The scan-lost
+  case in the library move was reproduced before it was fixed, not merely reasoned about. The page
+  limit's figures come from walking the page count up until the build failed — 170 pages built, 180
+  did not — and the export limit from finding where it broke: 85 MB exported, 95 MB did not, and
+  afterwards 186 MB does.
+- **The page size is measured, not assumed:** 47 page images written by the real scanner on a real
+  phone, from 126,495 to 1,125,497 bytes, mean 569,027. The limit assumes 1,258,291 — above every
+  one of them.
+- **Confirmed on a phone after the build was cut:** on a device with a 256 MB heap allowance the
+  limit worked out to 53 pages, the scanner enforced it, and a 53-page scan built — 12,538 words,
+  a 10 MB PDF — with the originals kept. That was the one claim with no hardware evidence behind
+  it.
+- **Earlier in this release's testing, no part of it had run on a phone.** The document scanner itself cannot run on the
+  build machine, so every scan in those measurements went through a debug path that uses the same
+  storage code. **The page limit reaching the real scanner is the one thing still unconfirmed on
+  hardware**; the size of a real camera page is no longer, having been measured from the scanner's
+  own output.

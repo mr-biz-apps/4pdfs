@@ -26,24 +26,30 @@ object PageLimit {
     const val MIN = 20
 
     /**
-     * Bytes in one capture. **Measured on the emulator, not on a phone**: the mean of the
-     * bench's four pages (`ScanBench`: 2030 x 2874 px, JPEG quality 90; 735,539 to 878,413
-     * bytes). Captures from a real scanner were not measured and may be larger; [HEAP_PER_CAPTURE]
-     * is rounded up partly for that.
+     * Bytes in one capture, for this arithmetic: **1,258,291 (1.2 MiB), a measured figure,
+     * set above the largest capture observed.** 47 page images written by the scanner on a
+     * real phone were measured: smallest 126,495 bytes, mean 569,027, median 570,096, 95th
+     * percentile 921,857, largest 1,125,497. This is about 12% over the largest. The
+     * emulator's own test page, 802,535 bytes, sits at their 82nd percentile.
+     *
+     * It errs high on purpose: a figure that is too high allows fewer pages and costs the
+     * user a second scan, and one that is too low allows more than fit and costs them the
+     * whole scan. (The name predates the measurement.)
      */
-    const val RIG_CAPTURE_BYTES = 802_535L
+    const val ASSUMED_CAPTURE_BYTES = 1_258_291L
 
     /**
      * Java heap a scan needs for each page while its PDF is built, as a multiple of one
      * capture's bytes. The capture itself is 1. The rest is that page's share of the finished
-     * PDF, measured on the same emulator and pages (29 Nov 2026) as a fraction of a capture:
+     * PDF, measured on the emulator with its 802,535-byte pages as a fraction of a capture:
      * 0.41 at the default output (greyscale, quality 60, 200 dpi), 1.00 for colour at the
      * original resolution, 1.90 for greyscale at quality 100, and 2.12 for colour at quality
-     * 100 and 300 dpi, the heaviest found. That is 3.12 at worst, rounded up to 4 for captures
-     * larger than the emulator's and for what the app itself holds (about 9 MB there).
+     * 100 and 300 dpi, the heaviest found. That is 3.12 at worst, rounded up to 4.
      *
-     * With the default output the emulator (192 MB limit) built 170 pages and failed at 180;
-     * this allows it 62.
+     * With [ASSUMED_CAPTURE_BYTES] this allows 40 pages on a 192 MB heap limit, 53 on 256 MB
+     * and 106 on 512 MB. Both figures err the same way, so the margins stack: on the emulator
+     * (192 MB), whose pages are under the assumption, 170 pages built at the default output
+     * and it is allowed 40.
      *
      * **What this does not cover.** The engine's own copy of every capture, made as the pages
      * cross into it, and its working memory are native, not Java heap: the heap limit neither

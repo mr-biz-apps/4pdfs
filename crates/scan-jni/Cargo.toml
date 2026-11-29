@@ -19,6 +19,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 
+[dev-dependencies]
+# Tests only: to make a landscape capture. Already in the tree through scan-pdf.
+image = { workspace = true }
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { workspace = true }
 android_logger = { workspace = true }

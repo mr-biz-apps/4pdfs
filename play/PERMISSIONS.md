@@ -1,6 +1,9 @@
 # 4PDFs: permissions and Play declarations
 
-Read from the 0.3.8 (11) merged manifest on 29 November 2026; the build re-checks it every time.
+Read from the 0.3.10 (13) merged manifest on 29 November 2026; the build re-checks it every
+time. The release manifest has been byte-identical since 0.3.8 (11), checked by SHA-256 when
+the instrumented test source set was added: the instrumented tests are
+`androidTestImplementation` and reach no release.
 
 4PDFs declares **no permissions of its own**. The build checks this: the
 `checkForbiddenPermissions` task fails a build whose merged manifest gains a network or

@@ -34,6 +34,17 @@ pub enum PageSize {
 }
 
 impl PageSize {
+    /// A passport, a card or a receipt: a small document with a size of its own, not a sheet.
+    /// The app's Kotlin `PageSize` carries the same flag under the same name
+    /// (`PageSize(val small: Boolean)` in `data/Settings.kt`); the two lists must stay
+    /// identical.
+    pub fn small(self) -> bool {
+        matches!(
+            self,
+            PageSize::Passport | PageSize::Card | PageSize::Receipt
+        )
+    }
+
     fn policy(self, place_on_a4: bool) -> scan_pdf::PagePolicy {
         use scan_pdf::pages;
         use scan_pdf::{ImageFit, PagePolicy};
@@ -81,7 +92,9 @@ pub struct BuildOptions {
     /// Resolution cap in dots per inch of the chosen paper size; `None` keeps the capture's
     /// pixels. OCR always ran on the full capture.
     pub max_dpi: Option<f64>,
-    /// Cut landscape captures with a text-free gutter (an open book) into two pages.
+    /// Cut landscape captures with a text-free gutter (an open book) into two pages. This is
+    /// the switch as the user set it; whether captures are in fact cut is
+    /// [`BuildOptions::splits_spreads`], which is what the rest of this file asks.
     pub split_spreads: bool,
     /// Put a passport, card or receipt at true size on an A4 sheet, like a photocopy.
     pub place_on_a4: bool,
@@ -109,6 +122,19 @@ impl Default for BuildOptions {
 impl BuildOptions {
     pub fn parse(json: &str) -> Result<Self, String> {
         serde_json::from_str(json).map_err(|e| format!("options: {e}"))
+    }
+
+    /// Whether spreads are cut in two: the switch is on **and** the page is a sheet.
+    ///
+    /// A passport, a card or a receipt is never a spread, whatever its capture looks like.
+    /// The detector asks only whether a landscape capture has a text-free band down its
+    /// middle, which a card always has, and it cuts a landscape capture with no words at
+    /// all in half. Having been told what the document is, the engine does not ask.
+    ///
+    /// [`describe`] and [`build`] both take the decision from here, so they cannot disagree
+    /// about how many pages a PDF has.
+    pub fn splits_spreads(&self) -> bool {
+        self.split_spreads && !self.page_size.small()
     }
 
     /// The scan-pdf options for these settings.
@@ -168,7 +194,7 @@ pub fn describe(
         .flat_map(|p| p.words.iter().map(|w| w.text.as_str()))
         .take(12)
         .collect();
-    let splits = if options.split_spreads {
+    let splits = if options.splits_spreads() {
         payload
             .pages
             .iter()
@@ -197,7 +223,7 @@ pub struct Built {
 pub fn build(pages: &[Vec<u8>], ocr_json: &str, options: &BuildOptions) -> Result<Built, String> {
     let payload = scan_pdf::payload::parse(ocr_json).map_err(|e| e.to_string())?;
     let pdf_options = options.pdf_options();
-    if options.split_spreads {
+    if options.splits_spreads() {
         let (jpegs, payload, _) =
             scan_pdf::split::split_spreads(pages, &payload).map_err(|e| e.to_string())?;
         let pdf = scan_pdf::build_searchable_pdf(&jpegs, &payload, &pdf_options)
@@ -423,5 +449,214 @@ mod tests {
         };
         assert_eq!(describe(1, landscape, &split).unwrap().pdf_pages, 2);
         assert_eq!(describe(1, landscape, &o).unwrap().pdf_pages, 1);
+    }
+
+    // ---- Split double pages, and the documents that are never a spread ----
+
+    /// A plain landscape capture of `w` x `h` pixels, as a JPEG.
+    fn capture(w: u32, h: u32) -> Vec<u8> {
+        let image = image::RgbImage::from_pixel(w, h, image::Rgb([236, 232, 220]));
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode_image(&image)
+            .unwrap();
+        jpeg
+    }
+
+    /// The OCR payload for one capture: its size and `words` as `(text, left, right)`, each
+    /// on a line of its own.
+    fn payload(w: u32, h: u32, words: &[(&str, i32, i32)]) -> String {
+        let words: Vec<String> = words
+            .iter()
+            .enumerate()
+            .map(|(i, (text, left, right))| {
+                let top = 60 + 70 * i as i32;
+                format!(
+                    r#"{{"text":"{text}","left":{left},"top":{top},"right":{right},"bottom":{}}}"#,
+                    top + 40
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"version":1,"pages":[{{"index":0,"image_width_px":{w},"image_height_px":{h},"words":[{}]}}]}}"#,
+            words.join(",")
+        )
+    }
+
+    fn would_be_cut(json: &str) -> bool {
+        let parsed = scan_pdf::payload::parse(json).unwrap();
+        scan_pdf::split::gutter(&parsed.pages[0]).is_some()
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// Colour at the capture's own resolution, so the capture's bytes go into the PDF as they
+    /// are and can be looked for there.
+    fn with(page_size: PageSize, place_on_a4: bool, split_spreads: bool) -> BuildOptions {
+        BuildOptions {
+            page_size,
+            place_on_a4,
+            split_spreads,
+            image_mode: ImageMode::Color,
+            max_dpi: None,
+            ..BuildOptions::default()
+        }
+    }
+
+    /// Landscape captures the detector does match, one for each small size: a card (ID-1,
+    /// 1.59 to 1), a single passport page (1.42 to 1), and a short receipt (a till slip
+    /// shorter than it is wide, 1.33 to 1). Words on either side and none across the middle.
+    fn small_documents() -> Vec<(PageSize, u32, u32, String)> {
+        let sides = |w: u32| {
+            let w = w as i32;
+            vec![
+                ("NAME", w / 16, w * 3 / 8),
+                ("NUMBER", w / 16, w / 3),
+                ("VALID", w * 5 / 8, w * 15 / 16),
+                ("THRU", w * 2 / 3, w * 15 / 16),
+            ]
+        };
+        [
+            (PageSize::Card, 1016, 640),
+            (PageSize::Passport, 1250, 880),
+            (PageSize::Receipt, 800, 600),
+        ]
+        .into_iter()
+        .map(|(size, w, h)| (size, w, h, payload(w, h, &sides(w))))
+        .collect()
+    }
+
+    #[test]
+    fn a_passport_a_card_and_a_receipt_are_never_split() {
+        for (size, w, h, json) in small_documents() {
+            assert!(
+                would_be_cut(&json),
+                "{size:?}: the detector matches this capture"
+            );
+            let jpeg = capture(w, h);
+            for place_on_a4 in [true, false] {
+                let on = with(size, place_on_a4, true);
+                let off = with(size, place_on_a4, false);
+                let what = format!("{size:?}, on A4 {place_on_a4}");
+
+                let described = describe(1, &json, &on).unwrap();
+                assert_eq!((described.captures, described.pdf_pages), (1, 1), "{what}");
+
+                let built = build(std::slice::from_ref(&jpeg), &json, &on).unwrap();
+                assert_eq!(built.pdf_pages, 1, "{what}");
+                // The capture's own bytes, passed through.
+                assert!(contains(&built.pdf, &jpeg), "{what}");
+                // And the whole PDF is the one the switch being off gives: the same image,
+                // the same page, the word boxes where they were.
+                let unsplit = build(std::slice::from_ref(&jpeg), &json, &off).unwrap();
+                assert!(built.pdf == unsplit.pdf, "{what}");
+            }
+        }
+    }
+
+    /// The case that fired every time: a card the reader found no words on. The detector
+    /// cuts a landscape capture without words down the middle.
+    #[test]
+    fn a_card_with_no_readable_words_is_not_halved() {
+        let (w, h) = (1016, 640);
+        let json = payload(w, h, &[]);
+        assert!(would_be_cut(&json));
+        let jpeg = capture(w, h);
+        for place_on_a4 in [true, false] {
+            let on = with(PageSize::Card, place_on_a4, true);
+            assert_eq!(describe(1, &json, &on).unwrap().pdf_pages, 1);
+            let built = build(std::slice::from_ref(&jpeg), &json, &on).unwrap();
+            assert_eq!(built.pdf_pages, 1);
+            assert!(contains(&built.pdf, &jpeg));
+        }
+    }
+
+    /// The other two, captured on their sides: an open passport (two pages, 176 x 125 mm
+    /// turned) and a receipt laid across. Both are landscape captures the detector matches.
+    #[test]
+    fn an_open_passport_or_a_receipt_on_its_side_is_not_split_either() {
+        for (size, w, h) in [
+            (PageSize::Passport, 1760, 1250),
+            (PageSize::Receipt, 2400, 800),
+        ] {
+            let json = payload(
+                w,
+                h,
+                &[
+                    ("LEFT", 100, w as i32 * 2 / 5),
+                    ("RIGHT", w as i32 * 3 / 5, w as i32 - 100),
+                ],
+            );
+            assert!(would_be_cut(&json), "{size:?}");
+            let jpeg = capture(w, h);
+            let on = with(size, false, true);
+            assert_eq!(describe(1, &json, &on).unwrap().pdf_pages, 1, "{size:?}");
+            assert_eq!(build(&[jpeg], &json, &on).unwrap().pdf_pages, 1, "{size:?}");
+        }
+    }
+
+    /// The regression that matters: a sheet is still split, at every size that is a sheet,
+    /// and `describe` and `build` say the same number.
+    #[test]
+    fn a_spread_on_a_sheet_is_still_split() {
+        let (w, h) = (2000, 1400);
+        let json = payload(w, h, &[("left", 100, 900), ("right", 1100, 1900)]);
+        assert!(would_be_cut(&json));
+        let jpeg = capture(w, h);
+        for size in [
+            PageSize::A3,
+            PageSize::A4,
+            PageSize::A5,
+            PageSize::Letter,
+            PageSize::Dpi300,
+        ] {
+            let on = with(size, true, true);
+            assert_eq!(describe(1, &json, &on).unwrap().pdf_pages, 2, "{size:?}");
+            let built = build(std::slice::from_ref(&jpeg), &json, &on).unwrap();
+            assert_eq!(built.pdf_pages, 2, "{size:?}");
+            // Cut and re-encoded: the capture itself is no longer in the PDF.
+            assert!(!contains(&built.pdf, &jpeg), "{size:?}");
+
+            let off = with(size, true, false);
+            assert_eq!(describe(1, &json, &off).unwrap().pdf_pages, 1, "{size:?}");
+            assert_eq!(
+                build(std::slice::from_ref(&jpeg), &json, &off)
+                    .unwrap()
+                    .pdf_pages,
+                1,
+                "{size:?}"
+            );
+        }
+        // With no words at all a sheet is still cut in the middle: the best guess for a book.
+        let bare = payload(w, h, &[]);
+        assert_eq!(
+            describe(1, &bare, &with(PageSize::A4, true, true))
+                .unwrap()
+                .pdf_pages,
+            2
+        );
+        assert_eq!(
+            build(&[jpeg], &bare, &with(PageSize::A4, true, true))
+                .unwrap()
+                .pdf_pages,
+            2
+        );
+    }
+
+    /// The three the app calls small (`PageSize.small` in `data/Settings.kt`), and only they.
+    #[test]
+    fn the_small_sizes_are_passport_card_and_receipt() {
+        use PageSize::*;
+        for size in [Passport, Card, Receipt] {
+            assert!(size.small(), "{size:?}");
+            assert!(!with(size, true, true).splits_spreads(), "{size:?}");
+        }
+        for size in [A3, A4, A5, Letter, Dpi300] {
+            assert!(!size.small(), "{size:?}");
+            assert!(with(size, true, true).splits_spreads(), "{size:?}");
+            assert!(!with(size, true, false).splits_spreads(), "{size:?}");
+        }
     }
 }

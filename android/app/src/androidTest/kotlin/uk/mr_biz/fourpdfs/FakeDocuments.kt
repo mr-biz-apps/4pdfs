@@ -98,6 +98,27 @@ class FakeDocuments : DocumentsProvider() {
         /** Set: a document of this name cannot be opened for reading. */
         @Volatile var readRefusedFor: String? = null
 
+        /**
+         * Set, with [readTamperFor]: a document of that name reads back as what this makes of
+         * its stored bytes, though the file itself is as written (a provider that stores
+         * faithfully and serves badly, or the other way round: the caller cannot tell which).
+         */
+        @Volatile var readServes: ((ByteArray) -> ByteArray)? = null
+        @Volatile var readTamperFor: String? = null
+
+        /**
+         * Set: a document is read through a pipe that holds this many of its bytes when it is
+         * handed over, the rest following. The stream then says there is that much to come and
+         * no more, as a provider that is not serving a plain file may. 0: it says nothing.
+         */
+        @Volatile var readThroughPipeHolding: Int? = null
+
+        /** Set: opening a document of this name for reading throws an `Error`, not an exception. */
+        @Volatile var errorOnReadFor: String? = null
+
+        /** Set: opening a document of this name for writing throws an `Error`. */
+        @Volatile var errorOnWriteFor: String? = null
+
         /** True: `deleteDocument` throws, having deleted nothing. */
         @Volatile var deleteRefused = false
 
@@ -137,6 +158,11 @@ class FakeDocuments : DocumentsProvider() {
             writeFaultOnlyFor = null
             writeRefused = false
             readRefusedFor = null
+            readServes = null
+            readTamperFor = null
+            readThroughPipeHolding = null
+            errorOnReadFor = null
+            errorOnWriteFor = null
             deleteRefused = false
             deleteRefusedFor = null
             deleteRefusedAfter = null
@@ -348,9 +374,37 @@ class FakeDocuments : DocumentsProvider() {
         if (!mode.contains('w')) {
             count("openForRead")
             if (readRefusedFor == file.name) throw FileNotFoundException("${file.name} cannot be opened for reading (switch)")
+            if (errorOnReadFor == file.name) throw OutOfMemoryError("reading ${file.name} (switch)")
+            val serves = readServes
+            if (serves != null && readTamperFor == file.name) {
+                // Served from a copy kept outside the folder, so the folder holds what was written.
+                val served = File(file.parentFile!!.parentFile, "served-${file.name}")
+                served.writeBytes(serves(file.readBytes()))
+                return ParcelFileDescriptor.open(served, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            val holding = readThroughPipeHolding
+            if (holding != null) {
+                val bytes = file.readBytes()
+                val first = minOf(holding, bytes.size, 32 * 1024) // well inside a pipe's buffer
+                val (readSide, writeSide) = ParcelFileDescriptor.createPipe()
+                val out = ParcelFileDescriptor.AutoCloseOutputStream(writeSide)
+                out.write(bytes, 0, first)
+                out.flush()
+                Thread {
+                    try {
+                        // The reader must have asked how much there is before the rest arrives.
+                        Thread.sleep(150)
+                        out.use { it.write(bytes, first, bytes.size - first) }
+                    } catch (e: Exception) {
+                        // The reader went away.
+                    }
+                }.start()
+                return readSide
+            }
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         }
         count("openForWrite")
+        if (errorOnWriteFor == file.name) throw OutOfMemoryError("writing ${file.name} (switch)")
         val faulty = writeFaultOnlyFor == null || writeFaultOnlyFor == file.name
         if (writeRefused && faulty) throw FileNotFoundException("${file.name} cannot be opened for writing (switch)")
         val limit = writeFailsAfterBytes
