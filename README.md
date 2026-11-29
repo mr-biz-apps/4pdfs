@@ -7,6 +7,15 @@ find and copy the words.
 [<img src="https://play.google.com/intl/en_gb/badges/static/images/badges/en_badge_web_generic.png"
       alt="Get it on Google Play" height="80">](https://play.google.com/store/apps/details?id=uk.mr_biz.fourpdfs)
 
+<p>
+  <img src="play/screenshots/phone-1-scan.png" width="31%"
+       alt="The Scan page: the Scan button and the output settings beneath it">
+  <img src="play/screenshots/phone-2-scanner.png" width="31%"
+       alt="The document scanner capturing a page">
+  <img src="play/screenshots/phone-4-library.png" width="31%"
+       alt="The Library: a scan card with its counts, its file name and Export PDF">
+</p>
+
 - **Android only** (Android 12 and later), made for phones, tablets and Samsung DeX windows.
 - **Offline. The app has no internet permission at all** — in fact it declares no permission
   of its own. Scanning, text recognition and PDF writing all happen on the device, and the
