@@ -1,6 +1,6 @@
 # 4PDFs: permissions and Play declarations
 
-Written from the 0.3.0 (3) merged manifest; the build re-checks it every time.
+Read from the 0.3.8 (11) merged manifest on 29 November 2026; the build re-checks it every time.
 
 4PDFs declares **no permissions of its own**. The build checks this: the
 `checkForbiddenPermissions` task fails a build whose merged manifest gains a network or
