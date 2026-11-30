@@ -126,8 +126,8 @@ android {
         applicationId = "uk.mr_biz.fourpdfs"
         minSdk = rustMinSdk
         targetSdk = 37
-        versionCode = 13
-        versionName = "0.3.10"
+        versionCode = 14
+        versionName = "0.3.11"
         // The instrumented suite (src/androidTest). It is never run through a Gradle
         // `connected*` task, which installs on every attached device: the command is in the
         // header of `SafStoreRouteTest`.

@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import uk.mr_biz.fourpdfs.data.CapturesNotCleared
+import uk.mr_biz.fourpdfs.data.ExportCache
 import uk.mr_biz.fourpdfs.data.FileStore
 import uk.mr_biz.fourpdfs.data.Folder
 import uk.mr_biz.fourpdfs.data.Library
@@ -129,6 +130,9 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val filesDir: File = app.filesDir
     private val cacheDir: File = app.cacheDir
+
+    /** Where an export's cache copy goes and how old ones are cleared ([ExportCache]). */
+    private val exportCache = ExportCache(cacheDir)
     private val settingsFile = File(filesDir, "settings.json")
     private val libraryThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
@@ -211,18 +215,19 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
      * killed between writing the copy and the picker's result, and nothing else would ever
      * remove it; our privacy policy says Discard deletes a scan, so no copy of a discarded scan
      * may outlive it. Safe at startup: nothing is in flight in a process that has just begun.
+     *
+     * Since P16 it clears two more things, both in [ExportCache]: the copies a build before this
+     * one wrote at the root of the cache rather than in `exports/`, and the copy a share leaves
+     * on purpose, because an `ACTION_SEND` chooser gives no moment at which the app the user
+     * picked has finished reading the file.
      */
     private fun sweepExportCache() {
-        val stale = cacheDir.listFiles { f -> f.isFile && f.name.startsWith("export-") && f.name.endsWith(".pdf") }
-        stale?.forEach {
-            if (!it.delete()) Log.w(TAG, "stale export copy ${it.name} could not be deleted")
-        }
+        exportCache.sweep().forEach { Log.w(TAG, "stale export copy ${it.name} could not be deleted") }
     }
 
     /** The cache copy of one scan's export, deleted wherever the export ends (P4 part 2). */
     private fun deleteExportCopy(id: String) {
-        val file = File(cacheDir, "export-$id.pdf")
-        if (file.exists() && !file.delete()) Log.w(TAG, "export copy ${file.name} could not be deleted")
+        exportCache.delete(id)?.let { Log.w(TAG, "export copy ${it.name} could not be deleted") }
     }
 
     private fun str(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
@@ -928,6 +933,11 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Rebuild the PDF from its originals when the output settings changed, copy it to the
      * cache, and hand the file and its name to [launch] on the main thread.
+     *
+     * **Two routes out of the app share this, and that is deliberate (P16):** [launch] either
+     * opens the document picker ([exportFinished] ends it) or offers an `ACTION_SEND` chooser
+     * ([shareOffered] ends it). The rebuild, the name tidying, the `OutOfMemoryError` handling
+     * and the cache copy are the same work either way, so there is one path and not two.
      */
     fun prepareExport(id: String, launch: (File, String) -> Unit) {
         if (busy) return
@@ -956,7 +966,7 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
                     entry = entry.copy(name = name)
                     lib.update(entry)
                 }
-                val file = File(cacheDir, "export-${entry.id}.pdf")
+                val file = exportCache.toWrite(entry.id, name)
                 file.writeBytes(lib.pdf(id))
                 exportingId = id
                 publish(lib, str(R.string.status_choose_destination), busyNow = true)
@@ -999,25 +1009,46 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Every way an export ends comes through here — saved, failed, cancelled, no picker at all
-     * — so this is where the cache copy goes (P4 part 2). Our privacy policy says Discard
-     * deletes a scan; a copy left in the cache would make that untrue for anyone who exported
-     * first.
+     * Every way an export through the document picker ends comes through here — saved, failed,
+     * cancelled, no picker at all — so this is where the cache copy goes (P4 part 2). Our
+     * privacy policy says Discard deletes a scan; a copy left in the cache would make that
+     * untrue for anyone who exported first.
      */
-    fun exportFinished(success: Boolean, message: String) {
+    fun exportFinished(success: Boolean, message: String) = endExport(success, message, keepCopy = false)
+
+    /**
+     * A share has been offered: the chooser is up and this export is over as far as the UI is
+     * concerned. Two things make it its own entry point rather than an argument to
+     * [exportFinished] (P16):
+     *
+     *  - **The cache copy stays.** An `ACTION_SEND` chooser returns as soon as the app the user
+     *    picked has started, not when it has finished reading the file, so there is no moment at
+     *    which deleting the copy would be safe — it would hand that app a document just removed
+     *    from under it. No third cleanup was added for it: `discard` deletes a scan's copy
+     *    whatever became of it, and [sweepExportCache] clears the directory at every start.
+     *  - **It can never be a success.** A chooser having opened is no evidence that anything
+     *    received the document, and the `UntilExport` branch below removes the originals, which
+     *    cannot be undone. There is no argument here that could ask for it.
+     */
+    fun shareOffered(message: String) = endExport(success = false, message = message, keepCopy = true)
+
+    private fun endExport(success: Boolean, message: String, keepCopy: Boolean) {
         val id = exportingId
         exportingId = null
         val copy = pendingExport
         pendingExport = null
         busy = false
         status = message
-        viewModelScope.launch(Dispatchers.IO) {
-            if (copy != null && copy.exists() && !copy.delete()) {
-                Log.w(TAG, "export copy ${copy.name} could not be deleted")
+        if (!keepCopy) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (copy != null && copy.exists() && !copy.delete()) {
+                    Log.w(TAG, "export copy ${copy.name} could not be deleted")
+                }
+                // Belt and braces: the copy is in a directory named after the scan, so it can
+                // be found again even if the file this export was handed has been lost — and
+                // this is what takes that now-empty directory with it.
+                if (id != null) deleteExportCopy(id)
             }
-            // Belt and braces: the copy is named after the scan, so it can be found again even
-            // if the file this export was handed has been lost.
-            if (id != null) deleteExportCopy(id)
         }
         if (success && id != null && settings.originals == OriginalsPolicy.UntilExport) {
             removeOriginals(id)

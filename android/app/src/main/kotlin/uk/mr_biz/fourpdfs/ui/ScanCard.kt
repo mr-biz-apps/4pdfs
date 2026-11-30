@@ -49,6 +49,7 @@ fun ScanCard(
     busy: Boolean,
     onRename: (String, Boolean) -> Unit,
     onExport: () -> Unit,
+    onShare: () -> Unit,
     onDiscard: () -> Unit,
     onRemoveOriginals: () -> Unit,
     onSaveOriginals: () -> Unit,
@@ -69,9 +70,16 @@ fun ScanCard(
         onRename(name, true)
         onExport()
     }
+    // Share carries the same name twice over — it is the cache copy's own file name and the
+    // title on the intent — so it settles what was typed the same way Export does (P16).
+    val shareAsTyped = {
+        onRename(name, true)
+        onShare()
+    }
     val pageLabels = pageChoices()
     val menu = buildList {
         add(MenuEntry(stringResource(R.string.action_export), !busy, exportAsTyped))
+        add(MenuEntry(stringResource(R.string.action_share), !busy, shareAsTyped))
         if (entry.hasOriginals) {
             add(MenuEntry(stringResource(R.string.action_save_originals), !busy, onSaveOriginals))
             add(MenuEntry(stringResource(R.string.action_remove_originals), !busy, onRemoveOriginals))
@@ -115,6 +123,9 @@ fun ScanCard(
             Spacer(Modifier.height(8.dp))
             FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = exportAsTyped, enabled = !busy) { Text(stringResource(R.string.action_export)) }
+                // The card's second exit, beside the first. A TextButton, so the card keeps the
+                // one emphasised button it has always had; the PMs settle styling.
+                TextButton(onClick = shareAsTyped, enabled = !busy) { Text(stringResource(R.string.action_share)) }
                 Box {
                     val current = entry.pageSize?.let { p -> pageLabels.first { it.first == p }.second }
                         ?: stringResource(R.string.page_follow_settings)

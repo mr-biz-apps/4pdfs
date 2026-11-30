@@ -70,6 +70,29 @@
             </intent-filter>
         </activity>
 
+        <!--
+          Share: how the one export copy, and nothing else, reaches the app the user picks (P16).
+
+          `android:exported="false"` with `grantUriPermissions="true"` means no app can reach
+          this provider by naming it; the only way in is a grant 4PDFs itself attaches to an
+          intent. Read on the emulator from the system's own record: one grant, for the one URI
+          in the intent, read only, not persistable, and owned by the activity the user picked -
+          which is what takes it away again. The authority follows the application id so that the
+          family's apps cannot collide, and `export_paths.xml` scopes it to `cache/exports/`.
+
+          There is no `android:readPermission` to add: a provider that is not exported has no
+          callers to permit.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.exports"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/export_paths" />
+        </provider>
+
         <!-- Launchers and gesture apps ask which verb to pin (4Dictate's GestureShortcuts shape). -->
         <activity
             android:name=".ShortcutPickerActivity"

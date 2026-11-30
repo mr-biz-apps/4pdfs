@@ -63,6 +63,7 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onRename: (String, String, Boolean) -> Unit,
     onExport: (String) -> Unit,
+    onShare: (String) -> Unit,
     onDiscard: (String) -> Unit,
     onRemoveOriginals: (String) -> Unit,
     onSaveOriginals: (String) -> Unit,
@@ -97,7 +98,8 @@ fun HomeScreen(
                     when (page) {
                         HomePage.Scan -> ScanPage(settings, onChange, status, busy, onScan)
                         HomePage.Library -> LibraryPage(
-                            entries, status, busy, onRename, onExport, onDiscard, onRemoveOriginals, onSaveOriginals, onPageSize,
+                            entries, status, busy, onRename, onExport, onShare, onDiscard, onRemoveOriginals,
+                            onSaveOriginals, onPageSize,
                         )
                     }
                 }
@@ -145,6 +147,7 @@ private fun LibraryPage(
     busy: Boolean,
     onRename: (String, String, Boolean) -> Unit,
     onExport: (String) -> Unit,
+    onShare: (String) -> Unit,
     onDiscard: (String) -> Unit,
     onRemoveOriginals: (String) -> Unit,
     onSaveOriginals: (String) -> Unit,
@@ -168,6 +171,7 @@ private fun LibraryPage(
                 busy = busy,
                 onRename = { name, settle -> onRename(entry.id, name, settle) },
                 onExport = { onExport(entry.id) },
+                onShare = { onShare(entry.id) },
                 onDiscard = { onDiscard(entry.id) },
                 onRemoveOriginals = { onRemoveOriginals(entry.id) },
                 onSaveOriginals = { onSaveOriginals(entry.id) },

@@ -16,6 +16,50 @@ This file starts at 0.3.10. Earlier releases are described in the release notes 
 
 ---
 
+## 0.3.11 (14) — 30 November 2026
+
+One change: a scan can now be handed to another app.
+
+### Fixed
+
+- **A finished scan could only go into a folder.** *Export PDF* opens Android's file picker and
+  that was the only way out of 4PDFs, so getting a scan into a PDF reader or editor meant
+  exporting it, leaving the app, and finding the file again. There is now a **Share** beside
+  *Export PDF*, on the card and in its menu, which offers the scan to whatever on your device can
+  receive a PDF. It is the same PDF either way: the same rebuild when your output settings have
+  changed since the scan, under the same name you typed.
+
+### Deliberately left
+
+- **A shared copy stays in the app's own cache until the scan is discarded or the app is next
+  opened.** Android tells an app when a share *starts*, never when the other app has finished
+  reading, so deleting the copy on the way back would pull the file out from under the app you
+  just chose — a mail client may hold it until the message is sent, which can be days. The copy
+  lives in 4PDFs' private cache, which *Clear storage* and uninstalling already remove. **Discard
+  takes it immediately**, so the privacy policy's sentence about *Discard* stays exactly true.
+- **A share does not count as an export for "Originals: until exported".** A share sheet having
+  opened is not evidence that anything was received, and removing your original captures cannot be
+  undone, so they are kept. Export when you want that.
+- **Everything left undone in 0.3.10 is still left undone**, including the library move that can
+  look empty after pressing Back, and the page limit being reached silently.
+
+### Verified how
+
+- Share offers a chooser, a second app opened the PDF through the grant, and **the text was still
+  searchable in the receiving viewer** — a share that flattened the text layer would be worthless.
+- **The name a receiving app shows was measured, not assumed.** The share sheet takes the file
+  name from the URI's last segment and ignores both `EXTRA_TITLE` and the provider's own
+  `_display_name` — both were tried and neither worked. The copy is therefore written under the
+  scan's own name, and a name that tries to climb out of its directory is reduced to its last part.
+- The copy's survival and its two removals were measured on a device: it is there after a share,
+  gone the moment the scan is discarded, and gone again at the next start.
+- The file picker route was re-run unchanged: saved, cancelled, and a failed write all behave as
+  before.
+- **74 unit tests, 0 failures**, counted from the XML of a clean run (67 before this change).
+  `cargo test --workspace` unchanged.
+
+---
+
 ## 0.3.10 (13) — 29 November 2026
 
 Everything since 0.3.5 (8), the previous released build. Versions 0.3.6 to 0.3.9 were built and

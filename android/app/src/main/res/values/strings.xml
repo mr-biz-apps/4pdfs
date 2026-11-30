@@ -6,6 +6,9 @@
     <!-- Actions -->
     <string name="action_scan">Scan</string>
     <string name="action_export">Export PDF</string>
+    <!-- The second way a finished scan leaves the app: Android's share chooser rather than the
+         file picker. The owner's word, and the one every other app on the phone uses. -->
+    <string name="action_share">Share</string>
     <string name="action_discard">Discard</string>
     <string name="action_remove_originals">Remove originals</string>
     <string name="action_save_originals">Save originals…</string>
@@ -37,6 +40,12 @@
     <string name="status_scanned">Scanned %1$d page(s), %2$d words; PDF is %3$d KiB</string>
     <string name="status_build_failed">Could not build the PDF: %1$s</string>
     <string name="status_choose_destination">Choose where to save the PDF</string>
+    <!-- Share (P16). It says what is being asked for and claims nothing about the outcome: a
+         chooser tells the app nothing about what the user picked, or whether they picked at all,
+         so neither "Shared" nor "Share cancelled" could be known to be true. -->
+    <string name="status_choose_app">Choose the app to share the PDF with</string>
+    <!-- Nothing on the device can be offered a file at all; the chooser itself would not open. -->
+    <string name="status_no_share">No app to share the PDF with: %1$s</string>
     <string name="status_saved">Saved %1$d KiB as %2$s</string>
     <string name="status_export_cancelled">Export cancelled</string>
     <string name="status_export_failed">Export failed: %1$s</string>

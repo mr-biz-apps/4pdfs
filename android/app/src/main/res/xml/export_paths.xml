@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one directory an export's cache copy is written to (ExportCache), inside 4PDFs' own
+     cache directory, and nothing else. This is the whole reason the copies live in a directory
+     of their own: a provider path names a directory, never a file name, so the narrowest path
+     that could reach the copies where they used to be - `export-<id>.pdf` at the root of the
+     cache - was the entire cache, the scanner's page copies and the bench's sources with it.
+
+     Each scan's copy is in a directory of its own below this one, named with the scan's id, and
+     the file in it carries the name the user gave the scan: that name is the one the receiving
+     app shows.
+
+     NOT `<cache-path path="." />`, and NOT `<external-path>` or `<external-cache-path>` of any
+     shape: 4PDFs declares no storage permission and nothing of a user's document belongs
+     anywhere another app can read without being handed it. -->
+<paths>
+    <cache-path
+        name="exports"
+        path="exports/" />
+</paths>

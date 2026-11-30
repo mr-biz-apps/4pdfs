@@ -17,6 +17,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import uk.mr_biz.fourpdfs.data.Folder
 import uk.mr_biz.fourpdfs.data.LicenceList
@@ -129,6 +130,7 @@ class MainActivity : ComponentActivity() {
                         onSettings = ::openSettings,
                         onRename = vm::rename,
                         onExport = ::startExport,
+                        onShare = ::startShare,
                         onDiscard = vm::discard,
                         onRemoveOriginals = vm::removeOriginals,
                         onSaveOriginals = { id -> pickFolder(FolderPurpose.SaveOriginals(id)) },
@@ -406,6 +408,56 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.e(TAG, "no document picker", e)
                 vm.exportFinished(false, getString(R.string.status_no_picker, e.message ?: ""))
+            }
+        }
+    }
+
+    /**
+     * Share: the same prepared export copy, offered to the apps on the phone instead of written
+     * into a folder (P16). Before this there was no way at all to hand a scan to another app, and
+     * a PDF workbench whose only way in is being sent a document — no launcher activity of any
+     * kind — could not be reached from 4PDFs however the user tried.
+     *
+     * Three things about the intent:
+     *
+     *  - **`EXTRA_TITLE` goes on the send intent, not on the chooser.** On the send intent it is
+     *    the document's title, which a receiving app may offer as its name; on a chooser intent
+     *    the same extra is the chooser dialog's own heading, and the file name is not that.
+     *  - **The read grant is on both.** The inner intent's grant is the one the chosen app gets,
+     *    and the system's own record of it was read on the emulator: one URI, read only, held by
+     *    the activity the user picked. The chooser's own flag is what the platform asks for so
+     *    that the share sheet may read the document for its preview; whether the sheet manages
+     *    without it was not measured.
+     *  - **The URI is a `FileProvider` one** over `cache/exports/` alone (`export_paths.xml`).
+     *    A `file://` URI has not been allowed out of an app since API 24, and the cache copy is
+     *    the only thing 4PDFs ever shows another app.
+     *
+     * **The name the other app shows is the cache copy's own file name**, not `EXTRA_TITLE` and
+     * not the provider's `_display_name`: `ExportCache` has the measurement, and is why the copy
+     * is written under the scan's name rather than `export-<id>.pdf`.
+     *
+     * [ScannerViewModel.shareOffered] says why the end of this is not [ScannerViewModel.exportFinished]:
+     * the copy stays, and a chooser that opened is not an export that succeeded.
+     */
+    private fun startShare(id: String) {
+        vm.prepareExport(id) { file, name ->
+            try {
+                val uri = FileProvider.getUriForFile(this, "$packageName.exports", file)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/pdf"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TITLE, name)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(
+                    Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                )
+                vm.shareOffered(getString(R.string.status_choose_app))
+            } catch (e: Exception) {
+                // No chooser at all, or a provider that cannot name the file. The copy is of no
+                // use to anyone now, so this ends the export the ordinary way and it goes.
+                Log.e(TAG, "the PDF could not be offered to another app", e)
+                vm.exportFinished(false, getString(R.string.status_no_share, e.message ?: ""))
             }
         }
     }
